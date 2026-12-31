@@ -1,0 +1,383 @@
+import { isYouTubeId } from '../features/youtubeId';
+
+export type ScreenSlot = 'left' | 'center' | 'right';
+export type ScreenSource =
+  | { kind: 'youtube'; videoId: string }
+  | { kind: 'eq' }
+  | { kind: 'image'; url: string };
+export type StageScreensState = { mode: 'sync' | 'independent'; left: ScreenSource; center: ScreenSource; right: ScreenSource };
+
+export const SHOW_ACTIONS = ['rehearse10', 'celebrate', 'reset', 'salvo', 'landmarks', 'sparks', 'bombKlcc', 'rebuildKlcc', 'overdriveOn', 'overdriveOff'] as const;
+export type ShowAction = (typeof SHOW_ACTIONS)[number];
+
+export type LiveCommand =
+  | { id: string; ts: number; type: 'screens'; state: StageScreensState }
+  | { id: string; ts: number; type: 'show'; action: ShowAction }
+  | { id: string; ts: number; type: 'danmaku'; text: string; pinned?: boolean }
+  | { id: string; ts: number; type: 'config'; title?: string; headline?: string; targetTime?: number };
+
+export type LiveCommandBody = LiveCommand extends infer C ? (C extends LiveCommand ? Omit<C, 'id' | 'ts'> : never) : never;
+export type LiveStatus = 'connecting' | 'online' | 'offline';
+
+export const DEFAULT_ROOM = 'klcc2027-main';
+export const MAX_IMAGE_URL = 1000;
+const MAX_DANMAKU = 500;
+const SEEN_LIMIT = 200;
+/** Public MQTT-over-WSS broker: browser-friendly (no Origin 403) with native retained state. */
+export const MQTT_BROKER_URL = 'wss://broker.emqx.io:8084/mqtt';
+
+export function resolveRoomId(search: string): string {
+  const room = (new URLSearchParams(search).get('room') ?? '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32);
+  return room.length >= 2 ? room : DEFAULT_ROOM;
+}
+
+export function createCommand(body: LiveCommandBody, now = Date.now()): LiveCommand {
+  return { ...body, id: `${now.toString(36)}-${Math.random().toString(36).slice(2, 10)}`, ts: now } as LiveCommand;
+}
+
+/** `preset:<name>` (a built-in poster) or an http(s) address. */
+export function isImageUrl(v: unknown): v is string {
+  if (typeof v !== 'string' || v.length > MAX_IMAGE_URL) return false;
+  if (/^preset:[a-z0-9-]+$/.test(v)) return true;
+  try { return /^https?:$/.test(new URL(v).protocol); } catch { return false; }
+}
+
+function parseSource(v: unknown): ScreenSource | null {
+  if (!v || typeof v !== 'object') return null;
+  const s = v as Record<string, unknown>;
+  if (s.kind === 'eq') return { kind: 'eq' };
+  if (s.kind === 'youtube' && isYouTubeId(s.videoId)) return { kind: 'youtube', videoId: s.videoId };
+  if (s.kind === 'image' && isImageUrl(s.url)) return { kind: 'image', url: s.url };
+  return null;
+}
+
+export function parseScreensState(v: unknown): StageScreensState | null {
+  if (!v || typeof v !== 'object') return null;
+  const s = v as Record<string, unknown>;
+  const left = parseSource(s.left), center = parseSource(s.center), right = parseSource(s.right);
+  if ((s.mode !== 'sync' && s.mode !== 'independent') || !left || !center || !right) return null;
+  return { mode: s.mode, left, center, right };
+}
+
+/** Treats the input as untrusted: the public topic can be written by anyone who knows the room. */
+export function parseCommand(raw: unknown): LiveCommand | null {
+  let data = raw;
+  if (typeof data === 'string') {
+    try { data = JSON.parse(data); } catch { return null; }
+  }
+  if (!data || typeof data !== 'object') return null;
+  const d = data as Record<string, unknown>;
+  const { id, ts } = d;
+  if (typeof id !== 'string' || !id || id.length > 80 || typeof ts !== 'number' || !Number.isFinite(ts)) return null;
+  if (d.type === 'screens') {
+    const state = parseScreensState(d.state);
+    return state && { id, ts, type: 'screens', state };
+  }
+  if (d.type === 'show') {
+    const action = SHOW_ACTIONS.find((a) => a === d.action);
+    return action ? { id, ts, type: 'show', action } : null;
+  }
+  if (d.type === 'danmaku') {
+    if (typeof d.text !== 'string' || !d.text.trim()) return null;
+    return { id, ts, type: 'danmaku', text: d.text.slice(0, MAX_DANMAKU), ...(d.pinned === true && { pinned: true }) };
+  }
+  if (d.type === 'config') {
+    const out: LiveCommand = { id, ts, type: 'config' };
+    if (typeof d.title === 'string' && d.title.trim()) out.title = d.title.trim().slice(0, 60);
+    if (typeof d.headline === 'string' && d.headline.trim()) out.headline = d.headline.trim().slice(0, 60);
+    if (typeof d.targetTime === 'number' && Number.isFinite(d.targetTime) && d.targetTime > 0) out.targetTime = d.targetTime;
+    return Object.keys(out).length > 3 ? out : null;
+  }
+  return null;
+}
+
+// ───────── minimal MQTT 3.1.1 wire codec (QoS 0, retained + live) ─────────
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+function concatBytes(...chunks: Uint8Array[]): Uint8Array<ArrayBuffer> {
+  let total = 0;
+  for (const c of chunks) total += c.length;
+  const out = new Uint8Array(new ArrayBuffer(total));
+  let off = 0;
+  for (const c of chunks) { out.set(c, off); off += c.length; }
+  return out;
+}
+
+function encodeString(s: string): Uint8Array<ArrayBuffer> {
+  const bytes = encoder.encode(s);
+  return concatBytes(new Uint8Array([(bytes.length >> 8) & 0xff, bytes.length & 0xff]), bytes);
+}
+
+function encodeLength(n: number): Uint8Array<ArrayBuffer> {
+  const out: number[] = [];
+  let v = n;
+  do {
+    let digit = v & 0x7f;
+    v >>= 7;
+    if (v > 0) digit |= 0x80;
+    out.push(digit);
+  } while (v > 0);
+  return new Uint8Array(out);
+}
+
+function packet(header: number, body: Uint8Array): Uint8Array<ArrayBuffer> {
+  return concatBytes(new Uint8Array([header]), encodeLength(body.length), body);
+}
+
+export function mqttConnectPacket(clientId: string, keepAlive = 30): Uint8Array<ArrayBuffer> {
+  const body = concatBytes(
+    encodeString('MQTT'),
+    new Uint8Array([4, 2, (keepAlive >> 8) & 0xff, keepAlive & 0xff]),
+    encodeString(clientId),
+  );
+  return packet(0x10, body);
+}
+
+export function mqttSubscribePacket(packetId: number, topicFilter: string): Uint8Array<ArrayBuffer> {
+  const body = concatBytes(
+    new Uint8Array([(packetId >> 8) & 0xff, packetId & 0xff]),
+    encodeString(topicFilter),
+    new Uint8Array([0]),
+  );
+  return packet(0x82, body);
+}
+
+export function mqttPublishPacket(topic: string, payload: string, retain: boolean): Uint8Array<ArrayBuffer> {
+  const body = concatBytes(encodeString(topic), encoder.encode(payload));
+  return packet(retain ? 0x31 : 0x30, body);
+}
+
+const MQTT_PINGREQ = new Uint8Array(new ArrayBuffer(2));
+MQTT_PINGREQ[0] = 0xc0;
+
+export function decodeMqttPublish(bytes: Uint8Array): { topic: string; payload: string; retain: boolean } | null {
+  if (bytes.length < 4 || (bytes[0]! >> 4) !== 3) return null;
+  const retain = (bytes[0]! & 0x01) === 1;
+  const qos = (bytes[0]! >> 1) & 0x03;
+  let pos = 1;
+  let mult = 1;
+  let remLen = 0;
+  let digit = 0;
+  do {
+    if (pos >= bytes.length) return null;
+    digit = bytes[pos++]!;
+    remLen += (digit & 0x7f) * mult;
+    mult *= 128;
+  } while ((digit & 0x80) !== 0);
+  const end = Math.min(bytes.length, pos + remLen);
+  if (pos + 2 > end) return null;
+  const topicLen = (bytes[pos]! << 8) | bytes[pos + 1]!;
+  pos += 2;
+  if (pos + topicLen > end) return null;
+  const topic = decoder.decode(bytes.subarray(pos, pos + topicLen));
+  pos += topicLen;
+  if (qos > 0) pos += 2;
+  if (pos > end) return null;
+  return { topic, payload: decoder.decode(bytes.subarray(pos, end)), retain };
+}
+
+/** Transports, replaceable in tests. `null` switches one off. */
+export interface LiveSyncEnv {
+  BroadcastChannel?: typeof BroadcastChannel | null;
+  WebSocket?: typeof WebSocket | null;
+  storage?: Pick<Storage, 'getItem' | 'setItem'> | null;
+  brokerUrl?: string;
+}
+
+export interface LiveSyncChannel {
+  roomId: string;
+  /** Resolves true when the public relay accepted the command; local delivery happens regardless. */
+  publish(cmd: LiveCommand): Promise<boolean>;
+  onStatus(fn: (status: LiveStatus) => void): () => void;
+  close(): void;
+}
+
+const defaultStorage = (): Storage | null => {
+  try { return typeof window === 'undefined' ? null : window.localStorage; } catch { return null; }
+};
+
+export function createLiveSync(roomId: string, onCommand: (cmd: LiveCommand) => void, env: LiveSyncEnv = {}): LiveSyncChannel {
+  const BC = env.BroadcastChannel !== undefined ? env.BroadcastChannel : globalThis.BroadcastChannel;
+  const WS = env.WebSocket !== undefined ? env.WebSocket : globalThis.WebSocket;
+  const storage = env.storage !== undefined ? env.storage : defaultStorage();
+  const brokerUrl = env.brokerUrl ?? MQTT_BROKER_URL;
+  const snapshotKey = `klcc-live-screens-${roomId}`;
+  const topicBase = `klcc2027/live/${roomId}`;
+  const seen = new Set<string>();
+  /** Newest timestamp applied per replayable type, so history never overwrites something newer. */
+  const applied = { screens: 0, config: 0 };
+  const statusFns = new Set<(s: LiveStatus) => void>();
+  let status: LiveStatus = WS ? 'connecting' : 'offline';
+  let closed = false;
+
+  const setStatus = (s: LiveStatus) => {
+    if (s === status) return;
+    status = s;
+    for (const fn of statusFns) fn(s);
+  };
+  const remember = (id: string) => {
+    seen.add(id);
+    if (seen.size > SEEN_LIMIT) seen.delete(seen.values().next().value as string);
+  };
+  const snapshot = (cmd: LiveCommand) => {
+    if (cmd.type !== 'screens') return;
+    try { storage?.setItem(snapshotKey, JSON.stringify(cmd)); } catch { /* private mode */ }
+  };
+  const deliver = (cmd: LiveCommand | null, history = false) => {
+    if (closed || !cmd || seen.has(cmd.id)) return;
+    if (cmd.type === 'screens' || cmd.type === 'config') {
+      if (history && cmd.ts <= applied[cmd.type]) return;
+      applied[cmd.type] = cmd.ts;
+    }
+    remember(cmd.id);
+    snapshot(cmd);
+    try { onCommand(cmd); } catch (err) { console.error('[liveSync]', err); }
+  };
+
+  let channel: BroadcastChannel | null = null;
+  try {
+    if (BC) {
+      channel = new BC(`klcc-live-${roomId}`);
+      channel.onmessage = (e) => deliver(parseCommand(e.data));
+    }
+  } catch { channel = null; }
+
+  let socket: WebSocket | null = null;
+  let ready = false;
+  let pingTimer: ReturnType<typeof setInterval> | null = null;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  const pending: { topic: string; payload: string; retain: boolean; resolve: (ok: boolean) => void }[] = [];
+
+  const topicFor = (cmd: LiveCommand) => {
+    if (cmd.type === 'screens') return { topic: `${topicBase}/screens`, retain: true };
+    if (cmd.type === 'config') return { topic: `${topicBase}/config`, retain: true };
+    return { topic: `${topicBase}/events`, retain: false };
+  };
+
+  const flushPending = () => {
+    if (!socket || !ready || socket.readyState !== 1) return;
+    while (pending.length) {
+      const item = pending.shift()!;
+      try {
+        socket.send(mqttPublishPacket(item.topic, item.payload, item.retain));
+        item.resolve(true);
+      } catch {
+        item.resolve(false);
+      }
+    }
+  };
+
+  const failPending = () => {
+    while (pending.length) pending.shift()!.resolve(false);
+  };
+
+  const connect = () => {
+    if (closed || !WS) return;
+    setStatus('connecting');
+    try {
+      const ws = new WS(brokerUrl, ['mqtt']);
+      ws.binaryType = 'arraybuffer';
+      socket = ws;
+      ws.onopen = () => {
+        if (closed || socket !== ws) return;
+        const cid = `klcc_${Math.random().toString(36).slice(2, 10)}`;
+        ws.send(mqttConnectPacket(cid, 30));
+      };
+      ws.onmessage = (e) => {
+        if (closed || socket !== ws) return;
+        const bytes = e.data instanceof ArrayBuffer ? new Uint8Array(e.data)
+          : ArrayBuffer.isView(e.data) ? new Uint8Array(e.data.buffer, e.data.byteOffset, e.data.byteLength)
+            : null;
+        if (!bytes || !bytes.length) return;
+        const type = bytes[0]! >> 4;
+        if (type === 2) {
+          // CONNACK
+          if (bytes[3] === 0) {
+            ready = true;
+            ws.send(mqttSubscribePacket(1, `${topicBase}/+`));
+            setStatus('online');
+            flushPending();
+            if (pingTimer) clearInterval(pingTimer);
+            pingTimer = setInterval(() => {
+              if (socket === ws && ready && ws.readyState === 1) {
+                try { ws.send(MQTT_PINGREQ); } catch { /* ignore */ }
+              }
+            }, 25000);
+          } else {
+            ws.close();
+          }
+        } else if (type === 3) {
+          const pub = decodeMqttPublish(bytes);
+          if (pub) deliver(parseCommand(pub.payload), pub.retain);
+        }
+      };
+      const onDrop = () => {
+        if (socket !== ws) return;
+        ready = false;
+        if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
+        failPending();
+        setStatus('offline');
+        if (!closed && !reconnectTimer) {
+          reconnectTimer = setTimeout(() => { reconnectTimer = null; connect(); }, 3000);
+        }
+      };
+      ws.onerror = onDrop;
+      ws.onclose = onDrop;
+    } catch {
+      setStatus('offline');
+    }
+  };
+
+  if (WS) connect();
+
+  queueMicrotask(() => {
+    try { deliver(parseCommand(storage?.getItem(snapshotKey)), true); } catch { /* blocked storage */ }
+  });
+
+  return {
+    roomId,
+    async publish(cmd) {
+      if (closed) return false;
+      remember(cmd.id);
+      if (cmd.type === 'screens' || cmd.type === 'config') applied[cmd.type] = cmd.ts;
+      snapshot(cmd);
+      try { channel?.postMessage(cmd); } catch { /* closed */ }
+      if (!WS) return false;
+      const { topic, retain } = topicFor(cmd);
+      const payload = JSON.stringify(cmd);
+      if (socket && ready && socket.readyState === 1) {
+        try {
+          socket.send(mqttPublishPacket(topic, payload, retain));
+          return true;
+        } catch {
+          return false;
+        }
+      }
+      return new Promise<boolean>((resolve) => {
+        pending.push({ topic, payload, retain, resolve });
+        if (!socket) connect();
+        setTimeout(() => {
+          const idx = pending.findIndex((p) => p.resolve === resolve);
+          if (idx >= 0) { pending.splice(idx, 1); resolve(false); }
+        }, 4000);
+      });
+    },
+    onStatus(fn) {
+      statusFns.add(fn);
+      fn(status);
+      return () => void statusFns.delete(fn);
+    },
+    close() {
+      closed = true;
+      ready = false;
+      if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
+      if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+      failPending();
+      statusFns.clear();
+      try { socket?.close(); } catch { /* ignore */ }
+      socket = null;
+      channel?.close();
+    },
+  };
+}

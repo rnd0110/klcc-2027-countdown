@@ -1,0 +1,30 @@
+{
+  "name": "klcc-2027-countdown",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "engines": { "node": "^20.19.0 || >=22.12.0" },
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@fontsource-variable/cormorant": "6.0.2",
+    "@fontsource-variable/jost": "6.0.1",
+    "@fontsource-variable/noto-sans-tc": "6.0.1",
+    "@fontsource-variable/noto-serif-tc": "6.0.1",
+    "canvas-confetti": "1.9.4",
+    "lucide": "1.97.0",
+    "three": "0.188.0"
+  },
+  "devDependencies": {
+    "@types/canvas-confetti": "1.9.0",
+    "@types/three": "0.188.0",
+    "typescript": "7.1.2",
+    "vite": "8.4.6",
+    "vitest": "5.1.2"
+  }
+}

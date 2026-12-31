@@ -129,3 +129,7 @@ body[data-tier="low"] .dm-picker { background:rgb(9 12 20 / .95); backdrop-filte
 @media (max-height:520px) {
   body.grape-on .danmaku { translate:0 110px; }
 }
+/* iOS Safari paints the video iframe over the picker; hide the picture (not the sound) while it is open */
+@media (max-width:719px) {
+  body:has(.dm-picker:not([hidden])) .stage-screen, body:has(.dm-picker:not([hidden])) #css3d { opacity:0 !important; }
+}

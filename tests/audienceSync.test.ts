@@ -43,7 +43,10 @@ describe('host-only control', () => {
     const p = JSON.stringify(createCommand({ type: 'show', action: 'reset' }));
     intruder.postMessage(JSON.stringify({ p, sig: await signedByOther(p) }));
     const old = JSON.stringify(createCommand({ type: 'show', action: 'salvo' }, Date.now() - 3_600_000));
-    intruder.postMessage(JSON.stringify({ p: old, sig: await sign(old) }));
+    intruder.postMessage(JSON.stringify({ p: old, sig: await sign(`auth-room\n${old}`) }));
+    // genuinely signed by the host, but for another room
+    const elsewhere = JSON.stringify(createCommand({ type: 'show', action: 'celebrate' }));
+    intruder.postMessage(JSON.stringify({ p: elsewhere, sig: await sign(`other-room\n${elsewhere}`) }));
     intruder.postMessage(JSON.stringify(createCommand({ type: 'danmaku', text: 'hi' })));
     await admin.publish(createCommand({ type: 'show', action: 'sparks' }));
     await wait();

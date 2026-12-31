@@ -286,7 +286,7 @@ export function createLiveSync(roomId: string, onCommand: (cmd: LiveCommand) => 
     if (data && typeof data.p === 'string' && typeof data.sig === 'string') {
       const { p, sig } = data as { p: string; sig: string };
       checking = checking.then(async () => {
-        if (!(await env.verify!(p, sig))) return;
+        if (!(await env.verify!(`${roomId}\n${p}`, sig))) return;
         const cmd = parseCommand(p);
         const retained = cmd?.type === 'screens' || cmd?.type === 'config';
         if (cmd && !retained && Math.abs(Date.now() - cmd.ts) > SIGNED_MAX_AGE_MS) return;
@@ -483,7 +483,7 @@ export function createLiveSync(roomId: string, onCommand: (cmd: LiveCommand) => 
       let wire = body;
       if (env.verify && !isChatter(cmd)) {
         if (!env.sign) return false;
-        wire = JSON.stringify({ p: body, sig: await env.sign(body) });
+        wire = JSON.stringify({ p: body, sig: await env.sign(`${roomId}\n${body}`) });
         if (closed) return false;
       }
       remember(cmd);

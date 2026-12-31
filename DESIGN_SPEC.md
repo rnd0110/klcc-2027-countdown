@@ -1,7 +1,7 @@
 # 2027 KLCC New Year Countdown — Design & Technical Specification
 
 Audience: the engineer building this. Everything here is a decision, not a suggestion; where a value is a starting point to tune by eye, it is marked **(tune)**.
-Sources: `/Users/j/Downloads/klcc_countdown_agent_handoff.md` (requirements) and `/Users/j/Desktop/2027/2027_klcc.html` (prototype, cited below as `P:line`).
+Sources: `klcc_countdown_agent_handoff.md` (requirements) and `2027_klcc.html` (prototype, cited below as `P:line`).
 
 **What was checked while writing this.** Package versions were read from npm on 2026‑12‑31. The type contracts in §5.3 pass `tsc --strict`. The tower, water, bloom and firework shaders in Appendix A were built with Vite, rendered in Chrome without GL errors, and tuned from screenshots. Camera framings were computed by projecting scene points at 16:10, 16:9 and phone portrait. Not checked: frame rate on real hardware, the stage/crowd, the collapse, and the HUD. Those exist only as design here.
 

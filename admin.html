@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#04060B" />
+    <meta name="robots" content="noindex" />
+    <title>KL·27 現場控制台</title>
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <script type="module" crossorigin src="./assets/admin-CnN3uKv4.js"></script>
+    <link rel="modulepreload" crossorigin href="./assets/liveSync-CMpGCZSL.js">
+    <link rel="stylesheet" crossorigin href="./assets/liveSync-Pfvsqkgd.css">
+    <link rel="stylesheet" crossorigin href="./assets/admin-2eJgfMEc.css">
+  </head>
+  <body>
+    <header class="top">
+      <div class="brand">
+        <h1>KL·27 現場控制台 <small>LIVE DIRECTOR</small></h1>
+        <p id="status" class="status" data-status="connecting" role="status"><i></i><span>連線中…</span></p>
+      </div>
+      <div class="room">
+        <label for="room">房號</label>
+        <input id="room" maxlength="32" autocomplete="off" spellcheck="false" />
+        <button id="copy" type="button">複製觀眾連結</button>
+        <a id="open" class="btn" target="_blank" rel="noopener">開啟觀眾畫面</a>
+      </div>
+      <input id="link" class="link" readonly aria-label="觀眾連結" />
+    </header>
+
+    <main>
+      <section aria-labelledby="s1">
+        <h2 id="s1">舞台三螢幕控制（左副屏 / 中央主屏 / 右副屏）</h2>
+        <div class="seg" role="group" aria-label="播放模式">
+          <button type="button" data-mode="sync">三屏同步播放同一個</button>
+          <button type="button" data-mode="independent">三屏獨立各播各的</button>
+        </div>
+        <div id="preview" class="preview" aria-hidden="true"></div>
+        <div id="screens" class="screens"></div>
+        <button id="push" type="button" class="cta">立即同步到舞台螢幕</button>
+      </section>
+
+      <section aria-labelledby="s2">
+        <h2 id="s2">現場大秀遙控（一鍵觸發）</h2>
+        <div id="show" class="grid">
+          <button type="button" data-action="rehearse10">10 秒倒數預演</button>
+          <button type="button" data-action="celebrate">直接引爆跨年</button>
+          <button type="button" data-action="reset">返回正常倒數</button>
+          <button type="button" data-action="salvo">全城 7 連齊射</button>
+          <button type="button" data-action="landmarks">背景地標高塔齊發</button>
+          <button type="button" data-action="sparks">舞台火花全開</button>
+          <button type="button" data-action="bombKlcc">轟炸 KLCC</button>
+          <button type="button" data-action="rebuildKlcc">一鍵重建 KLCC</button>
+          <button type="button" data-action="overdriveOn">開啟狂歡過載</button>
+          <button type="button" data-action="overdriveOff">關閉狂歡過載</button>
+        </div>
+      </section>
+
+      <section aria-labelledby="s3">
+        <h2 id="s3">主持人金色彈幕廣播</h2>
+        <form id="dm">
+          <input id="dm-text" maxlength="500" placeholder="輸入文字、表情、顏文字，或 gif:https://…" aria-label="彈幕內容" />
+          <div id="emoji" class="chips"></div>
+          <label class="check"><input id="dm-pin" type="checkbox" /> 置頂</label>
+          <button type="submit" class="cta">發送至全場天空</button>
+        </form>
+      </section>
+
+      <section aria-labelledby="s4">
+        <h2 id="s4">活動標題與倒數時間</h2>
+        <form id="config">
+          <label>活動標題<input id="title" maxlength="28" /></label>
+          <label>零點標語<input id="headline" maxlength="28" /></label>
+          <label>倒數目標時間（本機時區）<input id="target" type="datetime-local" step="1" /></label>
+          <button type="submit" class="cta">推送給所有觀眾</button>
+        </form>
+      </section>
+    </main>
+
+    <div id="toast" role="status" aria-live="polite"></div>
+  </body>
+</html>

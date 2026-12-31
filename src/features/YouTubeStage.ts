@@ -20,6 +20,9 @@ export function embedUrl(videoId: string, at: Pick<Location, 'protocol' | 'hostn
   const q = new URLSearchParams({ autoplay: '1', rel: '0', playsinline: '1', enablejsapi: '1' });
   // a muted entry (or iOS/Android autoplay policy) must start muted so playback begins immediately
   if (muted) q.set('mute', '1');
+  // when a video ends the player moves on through the other presets, then round again
+  q.set('loop', '1');
+  q.set('playlist', S.ytPresets.map(([id]) => id).filter((id) => id !== videoId).join(','));
   // an http://127.0.0.1 origin makes YouTube refuse label videos, so it is only sent where it is accepted
   if (at.protocol === 'https:' || at.hostname === 'localhost') q.set('origin', at.origin);
   return `${ORIGIN}/embed/${videoId}?${q}`;

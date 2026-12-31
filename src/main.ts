@@ -20,7 +20,8 @@ import { DEFAULT_BPM, dropOffset, festivalRhythm, PRESET_BPM, type Bands } from 
 import { createGrapeTimer } from './features/GrapeTimer';
 import { YouTubeStage } from './features/YouTubeStage';
 import { MultiStageScreens } from './features/MultiStageScreens';
-import { createLiveSync, resolveRoomId, type LiveCommand } from './core/liveSync';
+import { createCommand, createLiveSync, resolveRoomId, type LiveCommand } from './core/liveSync';
+import { createRateLimiter } from './core/rateLimit';
 import { Danmaku } from './features/Danmaku';
 import { Combo } from './features/Combo';
 import { Confetti } from './features/Confetti';
@@ -136,6 +137,10 @@ const director = new ClimaxDirector({
 }, scheduler.scope('climax'), { toTowers: S.dmToTowers }, scheduler.scope('auto-rebuild'));
 
 // ───────── user intents ─────────
+/** One line every 1.5 s: slower than the bus's own limit, so nothing is shared that the sender cannot see. */
+const mayShare = createRateLimiter(1, 1500);
+/** What one screen will take from the whole room, however many people are typing. */
+const mayReceive = createRateLimiter(10, 250);
 const toggleMute = (muted = !audio.muted) => {
   audio.setMuted(muted);
   yt.setMuted(muted);
@@ -145,7 +150,12 @@ const toggleMute = (muted = !audio.muted) => {
 const rehearse = (seconds = 10) => bus.dispatch('countdown:rehearse', { targetTime: now() + seconds * 1000 + 400 });
 
 const actions: HudActions = {
-  danmaku: (text) => bus.dispatch('danmaku:send', { text }),
+  danmaku: (text) => {
+    // over the limit nothing is shown, so the sender never believes a dropped line went out
+    if (!mayShare()) { danmaku.add(S.danmakuTooFast, true); return; }
+    bus.dispatch('danmaku:send', { text });
+    void live.publish(createCommand({ type: 'danmaku', text: text.slice(0, 240) }));
+  },
   rehearse: () => rehearse(),
   mute: () => { void audio.unlock(); toggleMute(); },
   enter: () => {
@@ -407,7 +417,10 @@ function onLiveCommand(cmd: LiveCommand): void {
     return;
   }
   if (cmd.type === 'danmaku') {
-    danmaku.add(cmd.text.slice(0, 240), Boolean(cmd.pinned));
+    if (!cmd.pinned && !mayReceive()) return;
+    // the last ten seconds stay clear; otherwise a friend's line is never crowded out by ambient ones
+    if (cmd.pinned) danmaku.add(cmd.text.slice(0, 240), true);
+    else if (!danmaku.paused) danmaku.add(cmd.text.slice(0, 240), false, 0, true);
     danmakuMagic(cmd.text.slice(0, 240), randomSeed(), true);
     return;
   }
@@ -433,7 +446,7 @@ function onLiveCommand(cmd: LiveCommand): void {
     case 'overdriveOff': sm.setOverdrive(false); break;
   }
 }
-createLiveSync(resolveRoomId(location.search), onLiveCommand);
+const live = createLiveSync(resolveRoomId(location.search), onLiveCommand);
 
 const bpm = () => PRESET_BPM[yt.videoId] ?? DEFAULT_BPM;
 let phraseStart = performance.now() / 1000;

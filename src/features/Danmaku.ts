@@ -115,15 +115,16 @@ export class Danmaku {
     this.add(this.nextAmbient(), false);
   }
 
-  add(raw: string, own: boolean, tries = 0): void {
-    if (!raw || (!own && (this.paused || this.live >= MAX_AMBIENT))) return;
+  /** `friend` lines are someone else's in the room: not highlighted, but they wait for a lane like your own. */
+  add(raw: string, own: boolean, tries = 0, friend = false): void {
+    if (!raw || (!own && (this.paused || (!friend && this.live >= MAX_AMBIENT)))) return;
     const { gifUrl, text } = parseDanmakuContent(raw);
     if (!gifUrl && !text) return;
 
     const now = performance.now();
     const lanes = this.freeAt.map((t, i) => (t <= now ? i : -1)).filter((i) => i >= 0);
     if (!lanes.length) {
-      if (own && tries < 12) this.scope.after(0.5, () => this.add(raw, own, tries + 1));
+      if ((own || friend) && tries < 12) this.scope.after(0.5, () => this.add(raw, own, tries + 1, friend));
       return;
     }
     const lane = lanes[Math.floor(Math.random() * lanes.length)]!;

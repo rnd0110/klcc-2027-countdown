@@ -24,6 +24,7 @@ export const S = {
       '9 月 · 機會滿滿、好運降臨', '10 月 · 家人朋友都平安順心', '11 月 · 夢想加速、心想事成', '12 月 · 完美收官、整年大豐收',
     ],
   },
+  danmakuTooFast: '發太快了，喘口氣再發～',
   danmakuCrowd: ['2027 新年快樂！', '這場演唱會太炸了吧！！', '大樓也在放煙花！好帥！', '好運爆棚 · 暴富暴美！', '全員起飛！螢光棒揮起來！！', '乾杯！敬更好的自己！', '氣氛拉滿！！WOOHOO！！'],
   /** Ambient crowd lines. Spawned through a shuffle bag so each line appears once per cycle. */
   ambientDanmaku: [

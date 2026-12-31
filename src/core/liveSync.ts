@@ -177,6 +177,27 @@ export function decodeMqttPublish(bytes: Uint8Array): { topic: string; payload: 
   return { topic, payload: decoder.decode(bytes.subarray(pos, end)), retain };
 }
 
+/** A broker may pack several packets into one frame, or split one across two. */
+export function splitMqttPackets(bytes: Uint8Array): { packets: Uint8Array[]; rest: Uint8Array } {
+  const packets: Uint8Array[] = [];
+  let start = 0;
+  while (start < bytes.length) {
+    let pos = start + 1;
+    let mult = 1;
+    let len = 0;
+    let digit = 0x80;
+    while (digit & 0x80 && pos < bytes.length && pos - start <= 4) {
+      digit = bytes[pos++]!;
+      len += (digit & 0x7f) * mult;
+      mult *= 128;
+    }
+    if (digit & 0x80 || pos + len > bytes.length) break;
+    packets.push(bytes.subarray(start, pos + len));
+    start = pos + len;
+  }
+  return { packets, rest: bytes.slice(start) };
+}
+
 /** Transports, replaceable in tests. `null` switches one off. */
 export interface LiveSyncEnv {
   BroadcastChannel?: typeof BroadcastChannel | null;
@@ -279,6 +300,7 @@ export function createLiveSync(roomId: string, onCommand: (cmd: LiveCommand) => 
       const ws = new WS(brokerUrl, ['mqtt']);
       ws.binaryType = 'arraybuffer';
       socket = ws;
+      let rest: Uint8Array = new Uint8Array(0);
       ws.onopen = () => {
         if (closed || socket !== ws) return;
         const cid = `klcc_${Math.random().toString(36).slice(2, 10)}`;
@@ -290,6 +312,11 @@ export function createLiveSync(roomId: string, onCommand: (cmd: LiveCommand) => 
           : ArrayBuffer.isView(e.data) ? new Uint8Array(e.data.buffer, e.data.byteOffset, e.data.byteLength)
             : null;
         if (!bytes || !bytes.length) return;
+        const split = splitMqttPackets(rest.length ? concatBytes(rest, bytes) : bytes);
+        rest = split.rest;
+        split.packets.forEach(handlePacket);
+      };
+      const handlePacket = (bytes: Uint8Array) => {
         const type = bytes[0]! >> 4;
         if (type === 2) {
           // CONNACK

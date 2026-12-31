@@ -53,14 +53,14 @@ export function createEncore(d: EncoreDeps) {
   };
 
   /** Portrait phones see a much narrower slice of the sky. */
-  const shape = () => {
+  const shape = (year = '2027') => {
     const portrait = innerHeight > innerWidth;
-    return digitPoints('2027', [0, portrait ? 106 : 112, -20], portrait ? 68 : 112);
+    return digitPoints(year, [0, portrait ? 106 : 112, -20], portrait ? 68 : 112);
   };
   let points: Vec3[][] = [];
-  const hold = (which: number[], times: number) => {
-    for (let i = 0; i < times; i++) after(i * 0.75, () => world?.stream(which.flatMap((n) => relight(points[n]!))));
-  };
+  const lit = (t: number): number[] => (t < 16.5 ? [0, 1, 2, 3] : t < 19.3 ? [0, 1, 2] : [0, 1, 2, 3]);
+  const holds: number[] = [];
+  for (let t = 14.6; t < 21.5; t += 0.75) holds.push(t);
 
   const switchTo2028 = () => {
     if (sm.state.targetTime !== NEXT_TARGET) {
@@ -123,29 +123,26 @@ export function createEncore(d: EncoreDeps) {
     moment(10.6, () => d.landmarks(2028)),
     // 改寫年份
     moment(13, () => {
-      points = shape();
       world?.camera.moveTo('celebrating', 2);
       points.forEach((p, i) => after(i * 0.22, () => { world?.stream(flyIn([0, 40, -20], p)); audio.play('crackle'); }));
-      after(1.6, () => hold([0, 1, 2, 3], 3));
     }),
+    ...holds.map((t) => moment(t, () => world?.stream(lit(t).flatMap((n) => relight(points[n]!))))),
     moment(16.5, () => {
-      hold([0, 1, 2], 7);
       world?.stream(melt(points[3] ?? []));
       audio.play('crackle');
       say('改寫年份', 2.4);
     }),
+    state(17, () => { points[3] = shape('2028')[3]!; }),
     moment(18.4, () => {
-      const eight = digitPoints('2028', [0, innerHeight > innerWidth ? 106 : 112, -20], innerHeight > innerWidth ? 68 : 112)[3]!;
+      const eight = points[3]!;
       const centre: Vec3 = [eight.reduce((s, p) => s + p[0], 0) / eight.length, eight.reduce((s, p) => s + p[1], 0) / eight.length, -20];
       world?.stream(burstInto(centre, eight));
-      points[3] = eight;
       audio.play('explosion', { power: 1.4 });
       world?.camera.shake(0.35);
-      after(0.9, () => hold([3], 3));
     }),
     // 全城引爆
+    state(21.5, () => sm.setOverdrive(true)),
     moment(21.5, () => {
-      sm.setOverdrive(true);
       d.show.salvo(7, true, 2028);
       d.ignite(2028);
       d.landmarks(31);

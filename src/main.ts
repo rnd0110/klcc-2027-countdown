@@ -24,7 +24,7 @@ import { createCommand, createLiveSync, resolveRoomId } from './core/liveSync';
 import { createStageCommandHandler } from './core/liveRoomState';
 import { createVerifier } from './core/adminAuth';
 import { ADMIN_PUBLIC_KEY } from './core/adminKey';
-import { Danmaku } from './features/Danmaku';
+import { Danmaku, type AmbientPhase } from './features/Danmaku';
 import { Combo } from './features/Combo';
 import { Confetti } from './features/Confetti';
 import { createDeck, paletteFor } from './scene/fireworks/palettes';
@@ -252,6 +252,10 @@ bus.on('config:apply', (c) => {
 });
 
 // ───────── derived state ─────────
+// declared before sm.start(), which fires phase:changed for anyone arriving after midnight
+const bpm = () => PRESET_BPM[yt.videoId] ?? DEFAULT_BPM;
+let phraseStart = performance.now() / 1000;
+
 const SHOT: Record<Phase, CameraShot> = { countdown: 'countdown', final10: 'final10', celebrating: 'celebrating' };
 const ambient = scheduler.scope('ambient');
 
@@ -271,6 +275,24 @@ const skylineShow = () => {
   });
 };
 
+/** Organic, phase-aware crowd danmaku loop with an immediate staggered opening wave. */
+const startAmbientDanmaku = (phase: AmbientPhase, initialDelay: number, openingBurst: number) => {
+  const next = () => {
+    const { minInterval, maxInterval } = danmaku.cadence(phase);
+    const gap = minInterval + Math.random() * (maxInterval - minInterval);
+    ambient.after(gap, () => {
+      danmaku.addAmbient(phase);
+      next();
+    });
+  };
+  let cursor = initialDelay;
+  for (let i = 0; i < openingBurst; i++) {
+    ambient.after(cursor, () => danmaku.addAmbient(phase));
+    cursor += 0.45 + Math.random() * 0.4;
+  }
+  ambient.after(cursor, next);
+};
+
 const dmBar = scheduler.scope('dm-bar');
 bus.on('phase:changed', ({ from, to, late }) => {
   ambient.cancel();
@@ -281,6 +303,8 @@ bus.on('phase:changed', ({ from, to, late }) => {
   else document.body.classList.remove('dm-hold');
   if (to !== 'celebrating') landmarks.cancel();
   danmaku.paused = to === 'final10';
+  if (to === 'final10') danmaku.clear();
+  else danmaku.phase = to;
   if (from !== null && from !== 'countdown' && to !== 'celebrating') {
     director.cancel();
     barrage.cancel();
@@ -318,6 +342,7 @@ bus.on('phase:changed', ({ from, to, late }) => {
     if (from === 'celebrating') grapes.reset();
     world?.camera.moveTo('countdown', 1.6);
     shimmer();
+    startAmbientDanmaku('countdown', 0.6, 2);
   } else if (to === 'final10') {
     world?.camera.moveTo('final10', world.camera.shot === 'approach' ? 0.4 : 1.4);
   } else {
@@ -330,8 +355,7 @@ bus.on('phase:changed', ({ from, to, late }) => {
       world?.camera.moveTo('celebrating', 1.6);
       director.start(hashSeed(sm.state.targetTime));
     }
-    let i = 0;
-    ambient.every(2.4, () => danmaku.add(S.danmakuCrowd[i++ % S.danmakuCrowd.length]!, false));
+    startAmbientDanmaku('celebrating', late ? 0.4 : 1.1, late ? 3 : 4);
   }
 });
 bus.on('countdown:tick', ({ totalSec }) => {
@@ -361,6 +385,7 @@ bus.on('tower:status', ({ status }) => {
 });
 bus.on('ui:overdrive', ({ on }) => {
   show.setOverdrive(on, ignite, randomSeed());
+  danmaku.overdrive = on;
   if (world) world.stage.lights.overdrive = on;
 });
 bus.on('ui:zen', ({ on }) => { if (world) world.camera.zen = on; });
@@ -453,9 +478,6 @@ live.onOnline((n) => {
   onlineBadge.hidden = n === null;
   if (n !== null) onlineBadge.textContent = S.online(n);
 });
-
-const bpm = () => PRESET_BPM[yt.videoId] ?? DEFAULT_BPM;
-let phraseStart = performance.now() / 1000;
 
 /**
  * What the light show dances to. Our own sound is measured; the cross-origin YouTube player cannot

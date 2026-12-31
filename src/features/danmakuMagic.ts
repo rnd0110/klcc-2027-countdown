@@ -18,7 +18,7 @@ interface MagicRule {
 // Keywords are stored lowercased so they can be compared against normalized input.
 const RULES: readonly MagicRule[] = [
   {
-    keywords: ['2027', '新年快樂', '新年快乐', 'happy new year'],
+    keywords: ['2027', '新年快樂', '新年快乐', 'happy new year', 'selamat tahun baru'],
     effect: { kind: 'salvo', shell: 'mega', palette: 'champagne', count: 3, label: '2027' },
   },
   {
@@ -31,7 +31,7 @@ const RULES: readonly MagicRule[] = [
   },
   {
     // 'willow' is not a ShellType; 'kamuro' is the closest drooping-tail shell.
-    keywords: ['發財', '发财', '暴富', '黃金', '黄金'],
+    keywords: ['發財', '发财', '暴富', '黃金', '黄金', 'huat', '發啊', '发啊'],
     effect: { kind: 'salvo', shell: 'kamuro', palette: 'champagne', count: 4, label: 'gold' },
   },
   {

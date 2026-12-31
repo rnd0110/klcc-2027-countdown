@@ -2,12 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { createMagicCooldown, matchDanmakuMagic } from '../src/features/danmakuMagic';
 
 describe('matchDanmakuMagic', () => {
-  it('matches the 2027 category in Traditional, Simplified and English', () => {
+  it('matches the 2027 category in Traditional, Simplified, English and Malay', () => {
     const expected = { kind: 'salvo', shell: 'mega', palette: 'champagne', count: 3, label: '2027' };
     expect(matchDanmakuMagic('2027')).toEqual(expected);
     expect(matchDanmakuMagic('新年快樂')).toEqual(expected);
     expect(matchDanmakuMagic('新年快乐')).toEqual(expected);
     expect(matchDanmakuMagic('HAPPY NEW YEAR')).toEqual(expected);
+    expect(matchDanmakuMagic('Selamat Tahun Baru!')).toEqual(expected);
   });
 
   it('matches the KLCC category', () => {
@@ -34,6 +35,9 @@ describe('matchDanmakuMagic', () => {
     expect(matchDanmakuMagic('暴富')).toEqual(expected);
     expect(matchDanmakuMagic('黃金')).toEqual(expected);
     expect(matchDanmakuMagic('黄金')).toEqual(expected);
+    expect(matchDanmakuMagic('HUAT AH!')).toEqual(expected);
+    expect(matchDanmakuMagic('發啊')).toEqual(expected);
+    expect(matchDanmakuMagic('发啊')).toEqual(expected);
   });
 
   it('matches the wish category', () => {

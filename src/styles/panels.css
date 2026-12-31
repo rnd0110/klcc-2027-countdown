@@ -59,4 +59,6 @@ body.grape-on #ui::before { opacity:1; }
 .stage-screen iframe { display:block; width:100%; height:100%; border:0; background:#000; box-shadow:0 0 40px rgb(232 201 123 / .35); }
 .stage-screen[data-mode="closed"] iframe { visibility:hidden; }
 .stage-screen[data-mode="audioOnly"] * { pointer-events:none !important; }
+.stage-unmute { position:absolute; left:50%; bottom:10px; transform:translateX(-50%); z-index:5; padding:6px 14px; border-radius:999px; font-size:12px; font-weight:500; letter-spacing:.08em; color:var(--gold-100); background:rgb(6 9 18 / .82); border:1px solid var(--hairline-strong); box-shadow:0 6px 20px rgb(0 0 0 / .6); white-space:nowrap; }
+.stage-unmute:active { transform:translateX(-50%) scale(.96); }
 body.no-webgl .stage-screen { position:fixed; z-index:var(--z-panel); left:50%; top:45%; width:min(720px, 94vw) !important; height:auto !important; aspect-ratio:16/9; transform:translate(-50%,-50%); }

@@ -12,9 +12,13 @@ const ORIGIN = 'https://www.youtube.com';
  */
 export const SCREEN_PX = { w: 1280, h: 720 };
 
+export function isMobileAutoplay(ua = typeof navigator !== 'undefined' ? navigator.userAgent : ''): boolean {
+  return /iPhone|iPad|iPod|Android/i.test(ua);
+}
+
 export function embedUrl(videoId: string, at: Pick<Location, 'protocol' | 'hostname' | 'origin'>, muted = false): string {
   const q = new URLSearchParams({ autoplay: '1', rel: '0', playsinline: '1', enablejsapi: '1' });
-  // a muted entry must not be audible before the first postMessage lands
+  // a muted entry (or iOS/Android autoplay policy) must start muted so playback begins immediately
   if (muted) q.set('mute', '1');
   // an http://127.0.0.1 origin makes YouTube refuse label videos, so it is only sent where it is accepted
   if (at.protocol === 'https:' || at.hostname === 'localhost') q.set('origin', at.origin);
@@ -31,7 +35,10 @@ export class YouTubeStage {
   /** The stage screen. The 3D scene mounts this once and positions it. */
   readonly screen: HTMLElement;
   private frame: HTMLIFrameElement;
+  private unmuteBtn: HTMLButtonElement;
   private muted = false;
+  /** True while mobile Safari/Chrome forced muted start; cleared as soon as the user taps unmute. */
+  private mobileMuted = false;
   private volume = 100;
   private target = 100;
   private ramp: Scope;
@@ -46,13 +53,31 @@ export class YouTubeStage {
       allow: 'autoplay; encrypted-media; picture-in-picture; fullscreen',
       referrerpolicy: 'strict-origin-when-cross-origin',
     });
+    this.unmuteBtn = h('button', {
+      type: 'button',
+      class: 'stage-unmute',
+      hidden: true,
+      onclick: (e: Event) => {
+        e.stopPropagation();
+        this.mobileMuted = false;
+        this.unmuteBtn.hidden = true;
+        this.command('playVideo');
+        this.forwardAudio();
+      },
+    }, '點此開啟舞台聲音');
     this.frame.addEventListener('load', () => {
+      this.command('playVideo');
       this.forwardAudio();
       // the player can start listening a little after the document loads
       this.sync.cancel();
-      for (const t of [1, 3]) this.sync.after(t, () => this.forwardAudio());
+      for (const t of [0.6, 1.5, 3]) {
+        this.sync.after(t, () => {
+          this.command('playVideo');
+          this.forwardAudio();
+        });
+      }
     });
-    this.screen = h('div', { class: 'stage-screen', 'data-mode': 'closed' }, this.frame);
+    this.screen = h('div', { class: 'stage-screen', 'data-mode': 'closed' }, this.frame, this.unmuteBtn);
     this.screen.style.width = `${SCREEN_PX.w}px`;
     this.screen.style.height = `${SCREEN_PX.h}px`;
 
@@ -66,19 +91,26 @@ export class YouTubeStage {
     this.screen.style.opacity = visible ? '1' : '0';
     this.screen.style.pointerEvents = visible ? 'auto' : 'none';
     this.screen.inert = !visible;
+    this.unmuteBtn.hidden = !(visible && this.mobileMuted && !this.muted);
     this.bus.emit('yt:mode', { mode, videoId: this.videoId });
+  }
+
+  private startSrc(id: string): string {
+    const forceMute = !this.muted && isMobileAutoplay();
+    this.mobileMuted = forceMute;
+    return embedUrl(id, location, this.muted || forceMute);
   }
 
   /** Loads a video. Keeps the current visibility; a closed stage opens. */
   load(id: string): void {
     if (!isYouTubeId(id)) return;
     this.videoId = id;
-    this.frame.src = embedUrl(id, location, this.muted);
+    this.frame.src = this.startSrc(id);
     this.setMode(this.mode === 'audioOnly' ? 'audioOnly' : 'visible');
   }
 
   show(): void {
-    if (this.mode === 'closed') this.frame.src = embedUrl(this.videoId, location, this.muted);
+    if (this.mode === 'closed') this.frame.src = this.startSrc(this.videoId);
     this.setMode('visible');
   }
 
@@ -88,6 +120,8 @@ export class YouTubeStage {
 
   setMuted(m: boolean): void {
     this.muted = m;
+    if (!m && this.mobileMuted) this.mobileMuted = false;
+    this.unmuteBtn.hidden = !(this.mode === 'visible' && this.mobileMuted && !this.muted);
     this.forwardAudio();
   }
 
@@ -109,13 +143,14 @@ export class YouTubeStage {
   }
 
   private forwardAudio(): void {
-    this.command(this.muted ? 'mute' : 'unMute');
+    const isMuted = this.muted || this.mobileMuted;
+    this.command(isMuted ? 'mute' : 'unMute');
     this.forwardVolume();
   }
 
   /** Held back while muted; unmuting sends the current level. */
   private forwardVolume(): void {
-    if (!this.muted) this.command('setVolume', [this.volume]);
+    if (!this.muted && !this.mobileMuted) this.command('setVolume', [this.volume]);
   }
 
   private command(func: string, args: unknown[] = []): void {

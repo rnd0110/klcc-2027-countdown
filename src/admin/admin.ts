@@ -5,6 +5,8 @@ import '@fontsource-variable/noto-sans-tc/index.css';
 import '../styles/tokens.css';
 import './admin.css';
 
+import { createVerifier, unlockSigner, type Sign } from '../core/adminAuth';
+import { ADMIN_PRIVATE_KEY, ADMIN_PUBLIC_KEY } from '../core/adminKey';
 import { S } from '../content/strings';
 import {
   createCommand, createLiveSync, isImageUrl, resolveRoomId,
@@ -112,6 +114,8 @@ function renderScreens(): void {
 
 // ───────── sync ─────────
 let sync: LiveSyncChannel;
+let sign: Sign;
+const verify = createVerifier(ADMIN_PUBLIC_KEY);
 
 const toLocalInput = (ms: number) => new Date(ms - new Date(ms).getTimezoneOffset() * 60_000).toISOString().slice(0, 19);
 
@@ -144,7 +148,8 @@ const viewerLink = () => {
 
 function connect(roomId: string): void {
   sync?.close();
-  sync = createLiveSync(roomId, onRemote);
+  sync = createLiveSync(roomId, onRemote, { sign, verify, presence: 'watch' });
+  sync.onOnline((n) => { $('online').textContent = n === null ? '' : `觀眾 ${S.online(n)}`; });
   sync.onStatus((s) => {
     const el = $('status');
     el.dataset.status = s;
@@ -219,4 +224,30 @@ $('config').addEventListener('submit', (e) => {
 });
 
 renderScreens();
-connect(resolveRoomId(location.search));
+
+// ───────── password gate: nothing connects until the key is unlocked ─────────
+const SAVED = 'klcc-admin-password';
+const gated = document.querySelectorAll<HTMLElement>('header, main');
+gated.forEach((el) => { el.inert = true; });
+
+async function unlock(password: string): Promise<boolean> {
+  try { sign = await unlockSigner(password, ADMIN_PRIVATE_KEY); } catch { return false; }
+  try { sessionStorage.setItem(SAVED, password); } catch { /* private mode */ }
+  gated.forEach((el) => { el.inert = false; });
+  $('gate').remove();
+  connect(resolveRoomId(location.search));
+  return true;
+}
+
+$('gate').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const input = $<HTMLInputElement>('password');
+  if (!(await unlock(input.value.trim()))) {
+    $('gate-error').hidden = false;
+    input.select();
+  }
+});
+try {
+  const saved = sessionStorage.getItem(SAVED);
+  if (saved) void unlock(saved);
+} catch { /* blocked storage */ }

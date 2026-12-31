@@ -72,3 +72,8 @@ form label { display:grid; gap:var(--s1); font-size:var(--fs-label); color:var(-
   .room { width:100%; }
   .room input { flex:1 1 180px; width:auto !important; }
 }
+
+#gate { position:fixed; inset:0; z-index:100; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:var(--s3); padding:var(--s5); background:var(--obsidian-950); }
+#gate input { max-width:320px; }
+#gate button { min-width:200px; }
+#gate-error { color:var(--danger); }

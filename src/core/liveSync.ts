@@ -1,4 +1,5 @@
 import { isYouTubeId } from '../features/youtubeId';
+import type { Sign, Verify } from './adminAuth';
 
 export type ScreenSlot = 'left' | 'center' | 'right';
 export type ScreenSource =
@@ -22,7 +23,13 @@ export type LiveStatus = 'connecting' | 'online' | 'offline';
 export const DEFAULT_ROOM = 'klcc2027-main';
 export const MAX_IMAGE_URL = 1000;
 const MAX_DANMAKU = 500;
+export const BEAT_MS = 20_000;
+const GONE_MS = 50_000;
+/** A signed button press older than this is a replay (the margin covers phone clock drift). */
+const SIGNED_MAX_AGE_MS = 5 * 60_000;
 const SEEN_LIMIT = 200;
+/** The public relay silently discards messages that arrive in a burst, so they are spaced out, never refused. */
+const SEND_GAP_MS = 150;
 /** Public MQTT-over-WSS broker: browser-friendly (no Origin 403) with native retained state. */
 export const MQTT_BROKER_URL = 'wss://broker.emqx.io:8084/mqtt';
 
@@ -58,6 +65,8 @@ export function parseScreensState(v: unknown): StageScreensState | null {
   if ((s.mode !== 'sync' && s.mode !== 'independent') || !left || !center || !right) return null;
   return { mode: s.mode, left, center, right };
 }
+
+const isChatter = (c: LiveCommand) => c.type === 'danmaku' && !c.pinned;
 
 /** Treats the input as untrusted: the public topic can be written by anyone who knows the room. */
 export function parseCommand(raw: unknown): LiveCommand | null {
@@ -204,6 +213,11 @@ export interface LiveSyncEnv {
   WebSocket?: typeof WebSocket | null;
   storage?: Pick<Storage, 'getItem' | 'setItem'> | null;
   brokerUrl?: string;
+  /** When set, everything except plain audience danmaku must carry the host's signature. */
+  verify?: Verify;
+  sign?: Sign;
+  /** `viewer` is counted as online; `watch` (the console) only reads the number. */
+  presence?: 'viewer' | 'watch';
 }
 
 export interface LiveSyncChannel {
@@ -211,6 +225,8 @@ export interface LiveSyncChannel {
   /** Resolves true when the public relay accepted the command; local delivery happens regardless. */
   publish(cmd: LiveCommand): Promise<boolean>;
   onStatus(fn: (status: LiveStatus) => void): () => void;
+  /** Viewers in the room right now; `null` while not connected. */
+  onOnline(fn: (count: number | null) => void): () => void;
   close(): void;
 }
 
@@ -226,6 +242,8 @@ export function createLiveSync(roomId: string, onCommand: (cmd: LiveCommand) => 
   const snapshotKey = `klcc-live-screens-${roomId}`;
   const topicBase = `klcc2027/live/${roomId}`;
   const seen = new Set<string>();
+  /** Kept apart, so a flood of danmaku cannot push a signed command out and let it be replayed. */
+  const seenSigned = new Set<string>();
   /** Newest timestamp applied per replayable type, so history never overwrites something newer. */
   const applied = { screens: 0, config: 0 };
   const statusFns = new Set<(s: LiveStatus) => void>();
@@ -237,30 +255,115 @@ export function createLiveSync(roomId: string, onCommand: (cmd: LiveCommand) => 
     status = s;
     for (const fn of statusFns) fn(s);
   };
-  const remember = (id: string) => {
-    seen.add(id);
-    if (seen.size > SEEN_LIMIT) seen.delete(seen.values().next().value as string);
+  const seenIn = (cmd: LiveCommand) => (isChatter(cmd) ? seen : seenSigned);
+  const remember = (cmd: LiveCommand) => {
+    const set = seenIn(cmd);
+    set.add(cmd.id);
+    if (set.size > SEEN_LIMIT) set.delete(set.values().next().value as string);
   };
-  const snapshot = (cmd: LiveCommand) => {
+  const snapshot = (cmd: LiveCommand, wire: string) => {
     if (cmd.type !== 'screens') return;
-    try { storage?.setItem(snapshotKey, JSON.stringify(cmd)); } catch { /* private mode */ }
+    try { storage?.setItem(snapshotKey, wire); } catch { /* private mode */ }
   };
-  const deliver = (cmd: LiveCommand | null, history = false) => {
-    if (closed || !cmd || seen.has(cmd.id)) return;
+  const deliver = (cmd: LiveCommand | null, wire: string, history = false) => {
+    if (closed || !cmd || seenIn(cmd).has(cmd.id)) return;
     if (cmd.type === 'screens' || cmd.type === 'config') {
       if (history && cmd.ts <= applied[cmd.type]) return;
       applied[cmd.type] = cmd.ts;
     }
-    remember(cmd.id);
-    snapshot(cmd);
+    remember(cmd);
+    snapshot(cmd, wire);
     try { onCommand(cmd); } catch (err) { console.error('[liveSync]', err); }
   };
+
+  /** Signature checks are asynchronous; the chain keeps signed commands in arrival order. */
+  let checking: Promise<void> = Promise.resolve();
+  const receive = (wire: unknown, history = false) => {
+    if (typeof wire !== 'string') return;
+    let data: { p?: unknown; sig?: unknown } | null = null;
+    try { data = JSON.parse(wire); } catch { return; }
+    if (!env.verify) return deliver(parseCommand(data), wire, history);
+    if (data && typeof data.p === 'string' && typeof data.sig === 'string') {
+      const { p, sig } = data as { p: string; sig: string };
+      checking = checking.then(async () => {
+        if (!(await env.verify!(p, sig))) return;
+        const cmd = parseCommand(p);
+        const retained = cmd?.type === 'screens' || cmd?.type === 'config';
+        if (cmd && !retained && Math.abs(Date.now() - cmd.ts) > SIGNED_MAX_AGE_MS) return;
+        deliver(cmd, wire, history);
+      });
+      return;
+    }
+    const cmd = parseCommand(data);
+    if (cmd && isChatter(cmd)) deliver(cmd, wire, history);
+  };
+
+  // ───── who is here ─────
+  const me = `klcc_${Math.random().toString(36).slice(2, 10)}`;
+  const others = new Map<string, number>();
+  const onlineFns = new Set<(n: number | null) => void>();
+  let online: number | null = null;
+  let lastBeat = 0;
+  let beatTimer: ReturnType<typeof setInterval> | null = null;
+  let replyTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const setOnline = (n: number | null) => {
+    if (n === online) return;
+    online = n;
+    for (const fn of onlineFns) fn(n);
+  };
+  const recount = () => {
+    for (const [id, at] of others) if (Date.now() - at > GONE_MS) others.delete(id);
+    setOnline(others.size + (env.presence === 'viewer' ? 1 : 0));
+  };
+  const announce = (extra: { bye?: true; ask?: true } = {}) => {
+    if (!socket || !ready || socket.readyState !== 1) return;
+    lastBeat = Date.now();
+    try { socket.send(mqttPublishPacket(`${topicBase}/presence`, JSON.stringify({ c: me, ...extra }), false)); } catch { /* dropping */ }
+  };
+  const heard = (payload: string) => {
+    let m: { c?: unknown; bye?: unknown; ask?: unknown };
+    try { m = JSON.parse(payload); } catch { return; }
+    if (!m || typeof m.c !== 'string' || !m.c || m.c.length > 40 || m.c === me) return;
+    if (m.bye) others.delete(m.c);
+    else {
+      const stranger = m.ask === true || !others.has(m.c);
+      if (!m.ask) others.set(m.c, Date.now());
+      // answer a newcomer soon, so it does not wait a whole beat to see us
+      if (stranger && env.presence === 'viewer' && !replyTimer && Date.now() - lastBeat > 3000) {
+        replyTimer = setTimeout(() => { replyTimer = null; announce(); }, 300 + Math.random() * 1500);
+      }
+    }
+    recount();
+  };
+  const startPresence = () => {
+    if (!env.presence) return;
+    if (beatTimer) clearInterval(beatTimer);
+    announce(env.presence === 'watch' ? { ask: true } : {});
+    recount();
+    beatTimer = setInterval(() => {
+      if (env.presence === 'viewer') announce();
+      recount();
+    }, BEAT_MS);
+  };
+  const stopPresence = () => {
+    if (beatTimer) { clearInterval(beatTimer); beatTimer = null; }
+    if (replyTimer) { clearTimeout(replyTimer); replyTimer = null; }
+    others.clear();
+    setOnline(null);
+  };
+  const leave = () => { if (env.presence === 'viewer') announce({ bye: true }); };
+  const back = () => { if (env.presence === 'viewer') announce(); };
+  if (env.presence) {
+    globalThis.addEventListener?.('pagehide', leave);
+    globalThis.addEventListener?.('pageshow', back);
+  }
 
   let channel: BroadcastChannel | null = null;
   try {
     if (BC) {
       channel = new BC(`klcc-live-${roomId}`);
-      channel.onmessage = (e) => deliver(parseCommand(e.data));
+      channel.onmessage = (e) => receive(e.data);
     }
   } catch { channel = null; }
 
@@ -269,6 +372,14 @@ export function createLiveSync(roomId: string, onCommand: (cmd: LiveCommand) => 
   let pingTimer: ReturnType<typeof setInterval> | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   const pending: { topic: string; payload: string; retain: boolean; resolve: (ok: boolean) => void }[] = [];
+
+  let nextSlot = 0;
+  const myTurn = (): Promise<void> | null => {
+    const at = Math.max(Date.now(), nextSlot);
+    nextSlot = at + SEND_GAP_MS;
+    const wait = at - Date.now();
+    return wait > 0 ? new Promise((r) => setTimeout(r, wait)) : null;
+  };
 
   const topicFor = (cmd: LiveCommand) => {
     if (cmd.type === 'screens') return { topic: `${topicBase}/screens`, retain: true };
@@ -303,8 +414,7 @@ export function createLiveSync(roomId: string, onCommand: (cmd: LiveCommand) => 
       let rest: Uint8Array = new Uint8Array(0);
       ws.onopen = () => {
         if (closed || socket !== ws) return;
-        const cid = `klcc_${Math.random().toString(36).slice(2, 10)}`;
-        ws.send(mqttConnectPacket(cid, 30));
+        ws.send(mqttConnectPacket(`${me}_${Date.now().toString(36)}`, 30));
       };
       ws.onmessage = (e) => {
         if (closed || socket !== ws) return;
@@ -325,6 +435,7 @@ export function createLiveSync(roomId: string, onCommand: (cmd: LiveCommand) => 
             ws.send(mqttSubscribePacket(1, `${topicBase}/+`));
             setStatus('online');
             flushPending();
+            startPresence();
             if (pingTimer) clearInterval(pingTimer);
             pingTimer = setInterval(() => {
               if (socket === ws && ready && ws.readyState === 1) {
@@ -336,7 +447,8 @@ export function createLiveSync(roomId: string, onCommand: (cmd: LiveCommand) => 
           }
         } else if (type === 3) {
           const pub = decodeMqttPublish(bytes);
-          if (pub) deliver(parseCommand(pub.payload), pub.retain);
+          if (pub?.topic === `${topicBase}/presence`) heard(pub.payload);
+          else if (pub) receive(pub.payload, pub.retain);
         }
       };
       const onDrop = () => {
@@ -344,6 +456,7 @@ export function createLiveSync(roomId: string, onCommand: (cmd: LiveCommand) => 
         ready = false;
         if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
         failPending();
+        stopPresence();
         setStatus('offline');
         if (!closed && !reconnectTimer) {
           reconnectTimer = setTimeout(() => { reconnectTimer = null; connect(); }, 3000);
@@ -359,20 +472,30 @@ export function createLiveSync(roomId: string, onCommand: (cmd: LiveCommand) => 
   if (WS) connect();
 
   queueMicrotask(() => {
-    try { deliver(parseCommand(storage?.getItem(snapshotKey)), true); } catch { /* blocked storage */ }
+    try { receive(storage?.getItem(snapshotKey), true); } catch { /* blocked storage */ }
   });
 
   return {
     roomId,
     async publish(cmd) {
       if (closed) return false;
-      remember(cmd.id);
+      const body = JSON.stringify(cmd);
+      let wire = body;
+      if (env.verify && !isChatter(cmd)) {
+        if (!env.sign) return false;
+        wire = JSON.stringify({ p: body, sig: await env.sign(body) });
+        if (closed) return false;
+      }
+      remember(cmd);
       if (cmd.type === 'screens' || cmd.type === 'config') applied[cmd.type] = cmd.ts;
-      snapshot(cmd);
-      try { channel?.postMessage(cmd); } catch { /* closed */ }
+      snapshot(cmd, wire);
+      try { channel?.postMessage(wire); } catch { /* closed */ }
       if (!WS) return false;
+      const turn = isChatter(cmd) ? myTurn() : null;
+      if (turn) await turn;
+      if (closed) return false;
       const { topic, retain } = topicFor(cmd);
-      const payload = JSON.stringify(cmd);
+      const payload = wire;
       if (socket && ready && socket.readyState === 1) {
         try {
           socket.send(mqttPublishPacket(topic, payload, retain));
@@ -395,7 +518,17 @@ export function createLiveSync(roomId: string, onCommand: (cmd: LiveCommand) => 
       fn(status);
       return () => void statusFns.delete(fn);
     },
+    onOnline(fn) {
+      onlineFns.add(fn);
+      fn(online);
+      return () => void onlineFns.delete(fn);
+    },
     close() {
+      leave();
+      globalThis.removeEventListener?.('pagehide', leave);
+      globalThis.removeEventListener?.('pageshow', back);
+      stopPresence();
+      onlineFns.clear();
       closed = true;
       ready = false;
       if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }

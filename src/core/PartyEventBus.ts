@@ -57,7 +57,7 @@ export interface PartyEventBus {
   attach(adapter: SyncAdapter): Promise<void>;
 }
 
-const RATE: Partial<Record<keyof SharedEvents, number>> = { 'fx:launch': 8, 'danmaku:send': 1 };
+const RATE: Partial<Record<keyof SharedEvents, number>> = { 'fx:launch': 8 };
 const SEEN_LIMIT = 500;
 const STALE_FX_MS = 5000;
 

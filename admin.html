@@ -9,10 +9,17 @@
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
   </head>
   <body>
+    <form id="gate">
+      <h2>主持人登入</h2>
+      <input id="password" type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" placeholder="後台密碼" aria-label="後台密碼" required />
+      <p id="gate-error" role="alert" hidden>密碼不對</p>
+      <button type="submit" class="cta">進入控制台</button>
+    </form>
     <header class="top">
       <div class="brand">
         <h1>KL·27 現場控制台 <small>LIVE DIRECTOR</small></h1>
         <p id="status" class="status" data-status="connecting" role="status"><i></i><span>連線中…</span></p>
+        <p id="online" class="status" role="status"></p>
       </div>
       <div class="room">
         <label for="room">房號</label>

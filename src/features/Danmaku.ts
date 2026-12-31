@@ -115,19 +115,19 @@ export class Danmaku {
     this.add(this.nextAmbient(), false);
   }
 
-  /** `friend` lines are someone else's in the room: not highlighted, but they wait for a lane like your own. */
-  add(raw: string, own: boolean, tries = 0, friend = false): void {
-    if (!raw || (!own && (this.paused || (!friend && this.live >= MAX_AMBIENT)))) return;
+  /** `friend` lines are someone else's in the room: not highlighted, and like your own never held back or dropped. */
+  add(raw: string, own: boolean, friend = false): void {
+    const person = own || friend;
+    if (!raw || (!person && (this.paused || this.live >= MAX_AMBIENT))) return;
     const { gifUrl, text } = parseDanmakuContent(raw);
     if (!gifUrl && !text) return;
 
     const now = performance.now();
     const lanes = this.freeAt.map((t, i) => (t <= now ? i : -1)).filter((i) => i >= 0);
-    if (!lanes.length) {
-      if ((own || friend) && tries < 12) this.scope.after(0.5, () => this.add(raw, own, tries + 1, friend));
-      return;
-    }
-    const lane = lanes[Math.floor(Math.random() * lanes.length)]!;
+    if (!lanes.length && !person) return;
+    // every lane busy: a person's line still goes out now, between lanes
+    const lane = lanes.length ? lanes[Math.floor(Math.random() * lanes.length)]! : Math.random() * (LANES - 1);
+    const slot = Math.round(lane);
     const cls = ['dm', own ? 'dm--own' : '', gifUrl ? 'dm--has-gif' : ''].filter(Boolean).join(' ');
     const item = h('div', { class: cls });
 
@@ -156,10 +156,10 @@ export class Danmaku {
     let anim: Animation;
     if (this.reducedMotion) {
       item.style.left = `${Math.max(16, Math.random() * (innerWidth - width - 32))}px`;
-      this.freeAt[lane] = now + 4000;
+      this.freeAt[slot] = now + 4000;
       anim = item.animate([{ opacity: 0 }, { opacity: 1, offset: 0.15 }, { opacity: 1, offset: 0.8 }, { opacity: 0 }], { duration: 4000 });
     } else {
-      this.freeAt[lane] = now + ((width + 48) / (travel / DURATION)) * 1000;
+      this.freeAt[slot] = now + ((width + 48) / (travel / DURATION)) * 1000;
       anim = item.animate([{ transform: `translateX(${innerWidth}px)` }, { transform: `translateX(${-width}px)` }], { duration: DURATION * 1000 });
     }
     anim.onfinish = () => item.remove();

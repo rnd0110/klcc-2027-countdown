@@ -1,4 +1,4 @@
-#ui { position:fixed; inset:0; pointer-events:none; }
+#ui { position:fixed; inset:0; z-index:3; pointer-events:none; } /* above .stage-screen (2): panels must never sit under the video */
 #ui button, #ui input, #ui iframe { pointer-events:auto; }
 
 .vignette { position:fixed; inset:0; z-index:var(--z-vignette); opacity:0; background:radial-gradient(ellipse at 50% 52%, transparent 42%, rgb(2 3 6 / .92) 100%); }

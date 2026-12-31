@@ -5,6 +5,6 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     target: 'es2022',
-    rolldownOptions: { input: { main: 'index.html', admin: 'admin.html' } },
+    rolldownOptions: { input: { main: 'index.html', admin: 'admin.html', grapes: 'grapes.html' } },
   },
 });

@@ -8,7 +8,7 @@ export type ScreenSource =
   | { kind: 'image'; url: string };
 export type StageScreensState = { mode: 'sync' | 'independent'; left: ScreenSource; center: ScreenSource; right: ScreenSource };
 
-export const SHOW_ACTIONS = ['rehearse10', 'celebrate', 'reset', 'salvo', 'landmarks', 'sparks', 'bombKlcc', 'rebuildKlcc', 'overdriveOn', 'overdriveOff'] as const;
+export const SHOW_ACTIONS = ['rehearse10', 'celebrate', 'reset', 'salvo', 'landmarks', 'sparks', 'bombKlcc', 'rebuildKlcc', 'overdriveOn', 'overdriveOff', 'grapes36', 'grapes12', 'grapesStop'] as const;
 export type ShowAction = (typeof SHOW_ACTIONS)[number];
 
 export type LiveCommand =

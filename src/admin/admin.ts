@@ -146,6 +146,12 @@ const viewerLink = () => {
   return url.href;
 };
 
+const grapesLink = () => {
+  const url = new URL('./grapes.html', location.href);
+  url.searchParams.set('room', sync.roomId);
+  return url.href;
+};
+
 function connect(roomId: string): void {
   sync?.close();
   sync = createLiveSync(roomId, onRemote, { sign, verify, presence: 'watch' });
@@ -158,6 +164,7 @@ function connect(roomId: string): void {
   $<HTMLInputElement>('room').value = roomId;
   $<HTMLInputElement>('link').value = viewerLink();
   $<HTMLAnchorElement>('open').href = viewerLink();
+  $<HTMLAnchorElement>('open-grapes').href = grapesLink();
   const here = new URL(location.href);
   here.searchParams.set('room', roomId);
   history.replaceState(null, '', here);
@@ -176,6 +183,15 @@ $('copy').addEventListener('click', async () => {
   } catch {
     $<HTMLInputElement>('link').select();
     toast('瀏覽器不允許自動複製，請手動複製下方連結', true);
+  }
+});
+
+$('copy-grapes').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(grapesLink());
+    toast('✓ 葡萄頁連結已複製');
+  } catch {
+    toast(`請手動複製：${grapesLink()}`, true);
   }
 });
 

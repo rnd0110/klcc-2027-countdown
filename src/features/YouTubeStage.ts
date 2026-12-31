@@ -22,7 +22,8 @@ export function embedUrl(videoId: string, at: Pick<Location, 'protocol' | 'hostn
   if (muted) q.set('mute', '1');
   // when a video ends the player moves on through the other presets, then round again
   q.set('loop', '1');
-  q.set('playlist', S.ytPresets.map(([id]) => id).filter((id) => id !== videoId).join(','));
+  // the video itself goes last: the loop only repeats what is in this list
+  q.set('playlist', [...S.ytPresets.map(([id]) => id).filter((id) => id !== videoId), videoId].join(','));
   // an http://127.0.0.1 origin makes YouTube refuse label videos, so it is only sent where it is accepted
   if (at.protocol === 'https:' || at.hostname === 'localhost') q.set('origin', at.origin);
   return `${ORIGIN}/embed/${videoId}?${q}`;

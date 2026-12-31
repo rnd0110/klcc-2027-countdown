@@ -1,6 +1,6 @@
 import '../styles/encore.css';
 import { h } from '../ui/dom';
-import { createCueRunner, NEXT_TARGET, type Cue } from '../core/encore';
+import { createCueRunner, NEXT_BANNER, NEXT_HEADLINE, NEXT_MONOGRAM, NEXT_TARGET, NEXT_TITLE, type Cue } from '../core/encore';
 import { burstInto, digitPoints, flyIn, melt, relight } from '../scene/fireworks/sparkText';
 import type { AudioEngine } from '../audio/AudioEngine';
 import type { PartyEventBus } from '../core/PartyEventBus';
@@ -24,8 +24,6 @@ export interface EncoreDeps {
   confetti(): void;
   now(): number;
 }
-
-const TITLE = '2028 KLCC 跨年倒數';
 
 export function createEncore(d: EncoreDeps) {
   const { world, sm, audio, yt } = d;
@@ -66,12 +64,12 @@ export function createEncore(d: EncoreDeps) {
 
   const switchTo2028 = () => {
     if (sm.state.targetTime !== NEXT_TARGET) {
-      d.bus.dispatch('config:apply', { title: TITLE, headline: '2028 新年快樂', targetTime: NEXT_TARGET, ytVideoId: yt.videoId });
+      d.bus.dispatch('config:apply', { title: NEXT_TITLE, headline: NEXT_HEADLINE, targetTime: NEXT_TARGET, ytVideoId: yt.videoId });
     }
-    document.title = TITLE;
+    document.title = NEXT_TITLE;
     const mono = d.root.querySelector('.mono');
-    if (mono) mono.textContent = 'KL·28';
-    world?.stage.setBannerText('KUALA LUMPUR 2028');
+    if (mono) mono.textContent = NEXT_MONOGRAM;
+    world?.stage.setBannerText(NEXT_BANNER);
   };
 
   const rollClock = (seconds: number) => {

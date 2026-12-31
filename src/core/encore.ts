@@ -4,6 +4,15 @@ export const SHOW_SECONDS = 32;
 export const SHOW_AT = CLOCK_AT - SHOW_SECONDS * 1000;
 export const NEXT_TARGET = new Date(2028, 0, 1).getTime();
 
+export const NEXT_TITLE = '2028 KLCC 跨年倒數';
+export const NEXT_HEADLINE = '2028 新年快樂';
+export const NEXT_BANNER = 'KUALA LUMPUR 2028';
+export const NEXT_MONOGRAM = 'KL·28';
+
+/** Once the show begins, commands the host sent before it must not drag anyone back to 2027. */
+export const isStaleAfterEncore = (cmd: { type: string; ts: number }, now: number): boolean =>
+  now >= SHOW_AT && cmd.ts < SHOW_AT && (cmd.type === 'show' || cmd.type === 'config');
+
 export interface Cue {
   /** Seconds after SHOW_AT. */
   t: number;

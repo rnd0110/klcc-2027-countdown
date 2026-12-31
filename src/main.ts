@@ -35,7 +35,7 @@ import { World } from './scene/World';
 import { LANDMARK_IDS } from './scene/world/Skyline';
 import { HudController, type HudActions } from './ui/HudController';
 import { S } from './content/strings';
-import { NEXT_TARGET, SHOW_AT } from './core/encore';
+import { CLOCK_AT, isStaleAfterEncore, NEXT_BANNER, NEXT_HEADLINE, NEXT_MONOGRAM, NEXT_TARGET, NEXT_TITLE, SHOW_AT } from './core/encore';
 
 function safeStorage(): KeyStore | null {
   try { return window.localStorage; } catch { return null; }
@@ -61,6 +61,9 @@ void bus.attach(adapter);
 let previewShift = previewing && encoreParam ? SHOW_AT + Number(encoreParam) * 1000 - Date.now() : 0;
 let previewFrozen: number | null = previewing && !encoreParam ? SHOW_AT - 6000 : null;
 const now = () => previewFrozen ?? Date.now() + adapter.clockOffset() + previewShift;
+// arriving after 00:30 goes straight to the 2028 countdown, without a flash of last night's party
+const arrivedAfterSwitch = now() >= CLOCK_AT;
+if (arrivedAfterSwitch) Object.assign(prefs, { title: NEXT_TITLE, headline: NEXT_HEADLINE, targetTime: NEXT_TARGET });
 const sm = createStateMachine(bus, {
   title: prefs.title, headline: prefs.headline, targetTime: prefs.targetTime, ytVideoId: prefs.ytVideoId,
 }, { now });
@@ -261,7 +264,7 @@ bus.on('config:apply', (c) => {
   const videoChanged = c.ytVideoId !== yt.videoId;
   yt.videoId = c.ytVideoId;
   if (yt.mode !== 'closed' && videoChanged) yt.load(c.ytVideoId);
-  world?.stage.setBannerText(S.banner);
+  world?.stage.setBannerText(c.targetTime === NEXT_TARGET ? NEXT_BANNER : S.banner);
 });
 
 // ───────── derived state ─────────
@@ -442,7 +445,13 @@ motion.addEventListener('change', reduced);
 hud.mount(ui);
 reduced();
 resize();
-world?.stage.setBannerText(S.banner);
+world?.stage.setBannerText(arrivedAfterSwitch ? NEXT_BANNER : S.banner);
+if (arrivedAfterSwitch) {
+  danmaku.nextYear = true;
+  document.title = NEXT_TITLE;
+  const mono = ui.querySelector('.mono');
+  if (mono) mono.textContent = NEXT_MONOGRAM;
+}
 sm.start();
 
 // ───────── live cross-device director sync (admin.html -> all viewers) ─────────
@@ -477,11 +486,13 @@ const onLiveCommand = createStageCommandHandler({
       case 'rebuildKlcc': bus.dispatch('tower:rebuild', {}); break;
     }
   },
-  defaultTarget,
+  defaultTarget: () => (now() >= SHOW_AT ? NEXT_TARGET : defaultTarget()),
   getState: () => ({ phase: sm.state.phase, targetTime: sm.state.targetTime, towerStatus: sm.state.tower.status }),
 });
 // typed danmaku in a preview must not reach real visitors
-const live = createLiveSync(previewing ? `encore-preview-${randomSeed()}` : resolveRoomId(location.search), onLiveCommand, {
+const live = createLiveSync(previewing ? `encore-preview-${randomSeed()}` : resolveRoomId(location.search), (cmd, meta) => {
+  if (!isStaleAfterEncore(cmd, now())) onLiveCommand(cmd, meta);
+}, {
   verify: createVerifier(ADMIN_PUBLIC_KEY), presence: 'viewer',
 });
 const onlineBadge = document.createElement('p');
@@ -518,7 +529,7 @@ function rhythm(): Bands {
 }
 
 let encore: { update(at: number): void } | null = null;
-if (previewing) {
+if (previewing || !arrivedAfterSwitch) {
   void import('./features/Encore').then(({ createEncore }) => {
     encore = createEncore({
       root: ui, bus, sm, audio, yt, world, show, director, ignite, now,

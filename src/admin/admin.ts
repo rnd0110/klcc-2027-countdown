@@ -1,3 +1,4 @@
+import { NEXT_HEADLINE, NEXT_TARGET, NEXT_TITLE, SHOW_AT } from '../core/encore';
 import '@fontsource-variable/cormorant/index.css';
 import '@fontsource-variable/jost/index.css';
 import '@fontsource-variable/noto-serif-tc/index.css';
@@ -301,7 +302,12 @@ $('dm').addEventListener('submit', (e) => {
 const defaults = defaultPrefs();
 $<HTMLInputElement>('title').value = defaults.title;
 $<HTMLInputElement>('headline').value = defaults.headline;
-$<HTMLInputElement>('target').value = toLocalInput(defaults.targetTime);
+// after the 00:30 show a settings push must not send everyone back to 2027
+$<HTMLInputElement>('target').value = toLocalInput(Date.now() >= SHOW_AT ? NEXT_TARGET : defaults.targetTime);
+if (Date.now() >= SHOW_AT) {
+  $<HTMLInputElement>('title').value = NEXT_TITLE;
+  $<HTMLInputElement>('headline').value = NEXT_HEADLINE;
+}
 $('config').addEventListener('submit', (e) => {
   e.preventDefault();
   const targetTime = new Date($<HTMLInputElement>('target').value).getTime();

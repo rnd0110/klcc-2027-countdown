@@ -382,11 +382,15 @@ bus.on('grapes:tick', ({ done, index }) => {
 
 // ───────── start ─────────
 const resize = () => {
-  // CSS pixels only: the renderers apply the device pixel ratio themselves
-  world?.resize(canvas.clientWidth || innerWidth, canvas.clientHeight || innerHeight);
-  world?.stage.setBannerVisible(!(innerWidth < 720 || innerHeight > innerWidth));
+  // CSS pixels only: prefer live viewport size so slow mobile CSS never locks canvas to 300x150
+  const w = Math.round(canvas.clientWidth || window.visualViewport?.width || innerWidth);
+  const h = Math.round(canvas.clientHeight || window.visualViewport?.height || innerHeight);
+  world?.resize(w, h);
+  world?.stage.setBannerVisible(!(w < 720 || h > w));
 };
 addEventListener('resize', resize);
+window.visualViewport?.addEventListener('resize', resize);
+if (typeof ResizeObserver !== 'undefined') new ResizeObserver(resize).observe(canvas);
 const reduced = () => { hud.setReducedMotion(motion.matches); danmaku.reducedMotion = motion.matches; };
 motion.addEventListener('change', reduced);
 

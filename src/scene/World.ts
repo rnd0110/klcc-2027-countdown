@@ -54,11 +54,15 @@ export class World {
   private pointer: PointerInput | null = null;
   private w = 1;
   private h = 1;
+  private canvas: HTMLCanvasElement;
   private rebuildAt = 0;
   private exposure = createExposureDuck();
-  private video: THREE.Object3D | null = null;
+  private centerEl: HTMLElement | null = null;
+  private projA = new THREE.Vector3();
+  private projB = new THREE.Vector3();
 
   constructor(canvas: HTMLCanvasElement, scheduler: Scheduler, private hooks: WorldHooks) {
+    this.canvas = canvas;
     this.quality = new QualityManager((t) => this.setQuality(t));
     const tier = this.quality.tier;
     this.manager = new SceneManager(canvas);
@@ -128,10 +132,14 @@ export class World {
     });
   }
 
-  /** The concert video sits on the stage screen itself. */
+  /**
+   * Positions the centre concert screen by projecting its 3D stage corners directly to 2D CSS
+   * pixels every frame. Avoids CSS3D matrix3d/1-over-DPR iframe bugs on iOS Safari and Retina.
+   */
   mountScreen(el: HTMLElement): void {
-    this.video = this.manager.mountElement(el, [0, SCREEN_Y, SCREEN.z + 0.2], SCREEN.h / SCREEN_PX.h);
-    this.placeScreen();
+    this.centerEl = el;
+    this.manager.renderer.domElement.after(el);
+    this.projectCenterScreen();
   }
 
   /** Mounts an extra CSS3D element (e.g. angled left/right wing screens). */
@@ -139,17 +147,32 @@ export class World {
     return this.manager.mountElement(...a);
   }
 
-  /**
-   * Landscape: the 16:9 player is as tall as the centre wall, with live EQ either side. Phones: it
-   * spans the wall's full width,
-   * growing upwards so its bottom edge still clears the raised arms.
-   */
-  private placeScreen(): void {
-    if (!this.video) return;
+  /** Projects the 3D centre stage wall into exact CSS px so the iframe sits cleanly inside the truss. */
+  private projectCenterScreen(): void {
+    const el = this.centerEl;
+    if (!el || this.w <= 1 || this.h <= 1) return;
+    const cam = this.manager.camera;
     const narrow = this.w < 720 && this.h > this.w;
-    const scale = narrow ? SCREEN.w / SCREEN_PX.w : SCREEN.h / SCREEN_PX.h;
-    this.video.scale.setScalar(scale);
-    this.video.position.y = narrow ? SCREEN_Y - SCREEN.h / 2 + (SCREEN_PX.h * scale) / 2 : SCREEN_Y;
+    // Match 16:9 inside the 24x10.5 wall on desktop; fill wall width on portrait phones cleanly above arms
+    const worldH = narrow ? SCREEN.w * (SCREEN_PX.h / SCREEN_PX.w) : SCREEN.h;
+    const worldW = narrow ? SCREEN.w : SCREEN.h * (SCREEN_PX.w / SCREEN_PX.h);
+    const cy = narrow ? SCREEN_Y - SCREEN.h / 2 + worldH / 2 : SCREEN_Y;
+    const z = SCREEN.z + 0.2;
+    this.projA.set(-worldW / 2, cy + worldH / 2, z).project(cam);
+    this.projB.set(worldW / 2, cy - worldH / 2, z).project(cam);
+    // Behind camera (e.g. final10 gateway shot) -> keep offscreen without display:none
+    if (this.projA.z > 1 || this.projB.z > 1) return;
+    const x1 = ((this.projA.x + 1) * 0.5) * this.w;
+    const y1 = ((1 - this.projA.y) * 0.5) * this.h;
+    const x2 = ((this.projB.x + 1) * 0.5) * this.w;
+    const y2 = ((1 - this.projB.y) * 0.5) * this.h;
+    const left = Math.min(x1, x2);
+    const top = Math.min(y1, y2);
+    const width = Math.max(2, Math.abs(x2 - x1));
+    const height = Math.max(2, Math.abs(y2 - y1));
+    el.style.width = `${width.toFixed(1)}px`;
+    el.style.height = `${height.toFixed(1)}px`;
+    el.style.transform = `translate3d(${left.toFixed(1)}px, ${top.toFixed(1)}px, 0)`;
   }
 
   attachPointer(canvas: HTMLCanvasElement, deps: Omit<PointerDeps, 'camera' | 'proxies' | 'canHitTower' | 'parallax' | 'landmarks'>): void {
@@ -166,6 +189,10 @@ export class World {
   start(context: () => Omit<FrameContext, 'time' | 'dt' | 'tier'> & { msToZero: number; fft: Uint8Array | null }): void {
     this.stage.setFftSource(() => this.fftData);
     this.manager.start((time, dt, raw) => {
+      // Self-heal if CSS/mobile viewport settled after first paint (prevents iOS 300x150 stretch)
+      const cw = Math.round(this.canvas.clientWidth || innerWidth);
+      const ch = Math.round(this.canvas.clientHeight || innerHeight);
+      if (cw > 0 && ch > 0 && (cw !== this.w || ch !== this.h)) this.resize(cw, ch);
       const c = context();
       this.fftData = c.fft;
       const ctx: FrameContext = { time, dt, tier: this.quality.tier, phase: c.phase, beat: c.beat, bass: c.bass, mid: c.mid, high: c.high, reducedMotion: c.reducedMotion };
@@ -173,6 +200,7 @@ export class World {
       this.pointer?.update();
       this.camera.reducedMotion = c.reducedMotion;
       this.camera.update(ctx);
+      this.projectCenterScreen();
       this.manager.renderElements();
       if (this.manager.lost) return;
       this.manager.updateModules(ctx);
@@ -197,7 +225,7 @@ export class World {
     this.fountains.setPixelRatio(ratio * (h / 900));
     this.stage.setPixelRatio(ratio * (h / 900));
     this.sky.setPixelRatio(ratio);
-    this.placeScreen();
+    this.projectCenterScreen();
   }
 
   private setQuality(t: QualityTier): void {

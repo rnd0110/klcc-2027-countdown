@@ -1,3 +1,4 @@
+import type { Star } from './fireworks/shells';
 import * as THREE from 'three';
 import type { CameraShot, Phase, QualityTier, TowerStatus, Vec3 } from '../core/types';
 import type { SharedEvents } from '../core/PartyEventBus';
@@ -242,6 +243,8 @@ export class World {
   rockets(): number { return this.fx.inFlight; }
   ignite(intense: boolean, seed: number): void { this.towers.ignite(intense, seed); }
   clearEffects(): void { this.fx.clear(); }
+  /** Hand-placed stars, such as the digits spelled over the towers. */
+  stream(stars: Star[]): void { this.fx.stream(stars); }
   /** Fan volleys (and, in the show, a shell) from one of the background towers. */
   landmarkVolley(which: LandmarkId, seed: number, level: 'preheat' | 'show'): void { this.fx.landmark(which, seed, level); }
 

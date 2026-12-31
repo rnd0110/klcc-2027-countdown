@@ -35,12 +35,17 @@ import { World } from './scene/World';
 import { LANDMARK_IDS } from './scene/world/Skyline';
 import { HudController, type HudActions } from './ui/HudController';
 import { S } from './content/strings';
+import { NEXT_TARGET, SHOW_AT } from './core/encore';
 
 function safeStorage(): KeyStore | null {
   try { return window.localStorage; } catch { return null; }
 }
 
-const store = safeStorage();
+/** Opt-in by URL only: `?encore` previews the 00:30 show, `?encore=14` joins it 14 s in. */
+const encoreParam = new URLSearchParams(location.search).get('encore');
+const previewing = encoreParam !== null;
+// a preview must not rewrite the saved title or target
+const store = previewing ? null : safeStorage();
 const prefs = loadPrefs(store);
 // nothing on screen can change these any more, so a choice saved by an older build must not stick
 prefs.targetTime = defaultTarget();
@@ -52,7 +57,10 @@ const persist = () => savePrefs(store, prefs);
 const bus = createEventBus();
 const adapter = new LocalAdapter();
 void bus.attach(adapter);
-const now = () => Date.now() + adapter.clockOffset();
+/** The preview clock stands still just before the show until the visitor enters. */
+let previewShift = previewing && encoreParam ? SHOW_AT + Number(encoreParam) * 1000 - Date.now() : 0;
+let previewFrozen: number | null = previewing && !encoreParam ? SHOW_AT - 6000 : null;
+const now = () => previewFrozen ?? Date.now() + adapter.clockOffset() + previewShift;
 const sm = createStateMachine(bus, {
   title: prefs.title, headline: prefs.headline, targetTime: prefs.targetTime, ytVideoId: prefs.ytVideoId,
 }, { now });
@@ -155,6 +163,10 @@ const actions: HudActions = {
   rehearse: () => rehearse(),
   mute: () => { void audio.unlock(); toggleMute(); },
   enter: () => {
+    if (previewFrozen !== null) {
+      previewShift = previewFrozen - Date.now();
+      previewFrozen = null;
+    }
     void audio.unlock();
     toggleMute(false);
     // inside the click, so the browser allows the concert to autoplay
@@ -243,6 +255,7 @@ bus.on('yt:load', ({ videoId }) => {
   yt.load(videoId);
 });
 bus.on('config:apply', (c) => {
+  danmaku.nextYear = c.targetTime === NEXT_TARGET;
   Object.assign(prefs, c);
   persist();
   const videoChanged = c.ytVideoId !== yt.videoId;
@@ -467,7 +480,8 @@ const onLiveCommand = createStageCommandHandler({
   defaultTarget,
   getState: () => ({ phase: sm.state.phase, targetTime: sm.state.targetTime, towerStatus: sm.state.tower.status }),
 });
-const live = createLiveSync(resolveRoomId(location.search), onLiveCommand, {
+// typed danmaku in a preview must not reach real visitors
+const live = createLiveSync(previewing ? `encore-preview-${randomSeed()}` : resolveRoomId(location.search), onLiveCommand, {
   verify: createVerifier(ADMIN_PUBLIC_KEY), presence: 'viewer',
 });
 const onlineBadge = document.createElement('p');
@@ -503,9 +517,20 @@ function rhythm(): Bands {
   return { bass: Math.max(b.bass, real.bass), mid: Math.max(b.mid, real.mid), high: Math.max(b.high, real.high), beat: Math.max(b.beat, real.bass) };
 }
 
+let encore: { update(at: number): void } | null = null;
+if (previewing) {
+  void import('./features/Encore').then(({ createEncore }) => {
+    encore = createEncore({
+      root: ui, bus, sm, audio, yt, world, show, director, ignite, now,
+      landmarks: allLandmarks, confetti: () => confetti.burst(true),
+    });
+  });
+}
+
 const step = () => {
   const at = now();
   sm.evaluate(at);
+  encore?.update(at);
   scheduler.update();
   grapes.update(at);
 };

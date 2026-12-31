@@ -73,6 +73,8 @@ export class LedScreen {
   private levels = new Float32Array(BARS);
   private peaks = new Float32Array(BARS);
   private text = '';
+  private year = '2027';
+  private fascia: THREE.ShaderMaterial;
   private shared = {
     uTime: { value: 0 }, uBeat: { value: 0 }, uBass: { value: 0 }, uEnergy: { value: 0 }, uBlind: { value: 0 },
     uA: { value: new THREE.Color(1, 0.72, 0.28) }, uB: { value: new THREE.Color(0.16, 0.82, 1) },
@@ -105,15 +107,23 @@ export class LedScreen {
       this.root.add(wing);
     }
 
-    const fascia = new THREE.Mesh(new THREE.PlaneGeometry(FASCIA.w, FASCIA.h), new THREE.ShaderMaterial({
-      uniforms: { uText: { value: fasciaText() }, ...this.shared },
+    this.fascia = new THREE.ShaderMaterial({
+      uniforms: { uText: { value: fasciaText(this.year) }, ...this.shared },
       vertexShader: VERT, fragmentShader: FASCIA_FRAG,
-    }));
+    });
+    const fascia = new THREE.Mesh(new THREE.PlaneGeometry(FASCIA.w, FASCIA.h), this.fascia);
     fascia.position.set(0, FASCIA.y, FASCIA.z);
     this.root.add(fascia);
   }
   setBannerText(t: string): void {
     this.text = t;
+    const year = t.match(/20\d\d/)?.[0];
+    if (year && year !== this.year) {
+      this.year = year;
+      const uniform = this.fascia.uniforms.uText!;
+      (uniform.value as THREE.Texture).dispose();
+      uniform.value = fasciaText(year);
+    }
     const draw = () => {
       const g = this.canvas.getContext('2d');
       if (!g || this.text !== t) return;
@@ -159,7 +169,7 @@ export class LedScreen {
 }
 
 /** 34 × 1.6 fascia, of which the middle 34% carries the lettering. */
-function fasciaText(): THREE.CanvasTexture {
+function fasciaText(year: string): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 1024;
   canvas.height = 144;
@@ -172,7 +182,7 @@ function fasciaText(): THREE.CanvasTexture {
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     g.fillStyle = '#fff';
-    g.fillText('KLCC 2027 LIVE', 512, 78, 990);
+    g.fillText(`KLCC ${year} LIVE`, 512, 78, 990);
     tex.needsUpdate = true;
   };
   void document.fonts.load("600 104px 'Jost Variable'").then(draw, draw);

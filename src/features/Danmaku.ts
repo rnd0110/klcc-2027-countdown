@@ -331,6 +331,8 @@ export class Danmaku {
   reducedMotion = false;
   paused = false;
   overdrive = false;
+  /** Counting down to 2028: the crowd's years move on by one. */
+  nextYear = false;
   phase: AmbientPhase = 'countdown';
 
   constructor(private scope: Scope) {}
@@ -376,7 +378,9 @@ export class Danmaku {
     if (!raw || (!person && this.paused)) return false;
 
     const restrictImages = (person && !host) || ambient;
-    const { gifUrl, text } = restrictImages ? parseAudienceDanmaku(raw) : parseDanmakuContent(raw);
+    const parsed = restrictImages ? parseAudienceDanmaku(raw) : parseDanmakuContent(raw);
+    const { gifUrl } = parsed;
+    const text = ambient && this.nextYear ? parsed.text.replace(/202[67]/g, (y) => String(Number(y) + 1)) : parsed.text;
     if (!gifUrl && !text) return false;
 
     const mobile = this.isMobile();

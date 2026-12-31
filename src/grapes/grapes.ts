@@ -111,7 +111,7 @@ const unlock = () => {
 $('sound').addEventListener('click', unlock);
 $('try').addEventListener('click', () => { unlock(); begin('spain'); });
 
-createLiveSync(resolveRoomId(location.search), onCommand, { verify: createVerifier(ADMIN_PUBLIC_KEY) });
+createLiveSync(resolveRoomId(location.search), onCommand, { verify: createVerifier(ADMIN_PUBLIC_KEY), presence: 'viewer' });
 
 step();
 setInterval(step, 100);

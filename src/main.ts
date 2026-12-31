@@ -413,7 +413,8 @@ function onLiveCommand(cmd: LiveCommand): void {
   }
   if (cmd.type === 'danmaku') {
     // the last ten seconds stay clear; otherwise a friend's line is never crowded out by ambient ones
-    if (cmd.pinned) danmaku.add(cmd.text.slice(0, 240), true);
+    // pinned lines carry the host's signature, so the host may post any picture
+    if (cmd.pinned) danmaku.add(cmd.text.slice(0, 240), true, false, true);
     else if (!danmaku.paused) danmaku.add(cmd.text.slice(0, 240), false, true);
     danmakuMagic(cmd.text.slice(0, 240), randomSeed(), true);
     return;

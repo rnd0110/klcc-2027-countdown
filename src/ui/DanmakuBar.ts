@@ -2,6 +2,7 @@ import { createElement, Smile } from 'lucide';
 import { h } from './dom';
 import { icon } from './icons';
 import { S } from '../content/strings';
+import { CURATED_GIFS } from '../features/gifs';
 
 type PickerTab = 'emoji' | 'kaomoji' | 'gif';
 
@@ -19,27 +20,6 @@ const KAOMOJI = [
   '(*•̀ᴗ•́*)و ̑̑', '(✿◠‿◠)', '(人*´∀｀)｡*ﾟ+', '(≧∇≦)ﾉ',
   'ヽ(✿ﾟ▽ﾟ)ノ', '(✧ω✧)', '＼(≧▽≦)／', 'o(*^▽^*)┛',
 ];
-
-const CURATED_GIFS: { label: string; url: string }[] = [
-  { label: '煙花', url: 'https://fonts.gstatic.com/s/e/notoemoji/latest/1f386/512.gif' },
-  { label: '仙女棒', url: 'https://fonts.gstatic.com/s/e/notoemoji/latest/1f387/512.gif' },
-  { label: '拉炮', url: 'https://fonts.gstatic.com/s/e/notoemoji/latest/1f389/512.gif' },
-  { label: '派對', url: 'https://fonts.gstatic.com/s/e/notoemoji/latest/1f973/512.gif' },
-  { label: '炸裂', url: 'https://fonts.gstatic.com/s/e/notoemoji/latest/1f525/512.gif' },
-  { label: '閃耀', url: 'https://fonts.gstatic.com/s/e/notoemoji/latest/2728/512.gif' },
-  { label: '乾杯', url: 'https://fonts.gstatic.com/s/e/notoemoji/latest/1f942/512.gif' },
-  { label: '葡萄', url: 'https://fonts.gstatic.com/s/e/notoemoji/latest/1f347/512.gif' },
-  { label: '衝呀', url: 'https://fonts.gstatic.com/s/e/notoemoji/latest/1f680/512.gif' },
-  { label: '暴富', url: 'https://fonts.gstatic.com/s/e/notoemoji/latest/1f4b0/512.gif' },
-];
-
-function isValidHttpsUrl(raw: string): boolean {
-  try {
-    return new URL(raw).protocol === 'https:';
-  } catch {
-    return false;
-  }
-}
 
 /** The one control left on screen, with a sleek obsidian-glass Emoji / Kaomoji / GIF picker. */
 export class DanmakuBar {
@@ -227,42 +207,6 @@ export class DanmakuBar {
       h('span', {}, g.label))),
     );
 
-    const urlInput = h('input', {
-      type: 'url',
-      class: 'dm-gif-url',
-      placeholder: '貼上 https:// .gif / .webp 網址…',
-      'aria-label': '自訂 GIF 網址',
-      autocomplete: 'off',
-      onkeydown: (e: KeyboardEvent) => {
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          e.stopPropagation();
-          submitCustom();
-        }
-      },
-    });
-
-    const submitCustom = (): void => {
-      const url = urlInput.value.trim();
-      if (!isValidHttpsUrl(url)) {
-        urlInput.classList.add('is-invalid');
-        urlInput.focus();
-        return;
-      }
-      urlInput.classList.remove('is-invalid');
-      this.sendGif(url);
-      urlInput.value = '';
-    };
-
-    const customRow = h('div', { class: 'dm-gif-custom' },
-      urlInput,
-      h('button', {
-        type: 'button',
-        class: 'dm-gif-send',
-        onclick: submitCustom,
-      }, S.send),
-    );
-
-    this.bodyEl.replaceChildren(grid, customRow);
+    this.bodyEl.replaceChildren(grid);
   }
 }

@@ -1,6 +1,7 @@
 import { h } from '../ui/dom';
 import type { Scope } from '../core/Scheduler';
 import { S } from '../content/strings';
+import { isBuiltInGif } from './gifs';
 
 const LANES = 5;
 const DURATION = 11;
@@ -98,6 +99,12 @@ export function parseDanmakuContent(raw: string): ParsedDanmaku {
   return { gifUrl: null, text: trimmed };
 }
 
+/** For lines typed by the audience: built-in GIFs stay, any other picture is dropped and only the words remain. */
+export function parseAudienceDanmaku(raw: string): ParsedDanmaku {
+  const parsed = parseDanmakuContent(raw);
+  return parsed.gifUrl && !isBuiltInGif(parsed.gifUrl) ? { gifUrl: null, text: parsed.text } : parsed;
+}
+
 /** Five fixed lanes; a lane is reused only once its last item has cleared the right edge. */
 export class Danmaku {
   readonly el = h('div', { class: 'danmaku', 'aria-hidden': 'true' });
@@ -116,10 +123,10 @@ export class Danmaku {
   }
 
   /** `friend` lines are someone else's in the room: not highlighted, and like your own never held back or dropped. */
-  add(raw: string, own: boolean, friend = false): void {
+  add(raw: string, own: boolean, friend = false, host = false): void {
     const person = own || friend;
     if (!raw || (!person && (this.paused || this.live >= MAX_AMBIENT))) return;
-    const { gifUrl, text } = parseDanmakuContent(raw);
+    const { gifUrl, text } = person && !host ? parseAudienceDanmaku(raw) : parseDanmakuContent(raw);
     if (!gifUrl && !text) return;
 
     const now = performance.now();

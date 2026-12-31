@@ -76,6 +76,9 @@ export class HudController {
     });
     bus.on('tower:hp', ({ hp, status }) => { this.top.setHp(status === 'standing' ? hp : status === 'rebuilding' ? 100 : 0); });
     bus.on('grapes:tick', (s) => this.grapePanel.update(s));
+    bus.on('config:apply', () => {
+      this.top.setTitle(sm.state.phase === 'celebrating' && !document.body.classList.contains('show-opening') ? sm.state.headline : sm.state.title);
+    });
   }
 
   private setPhase(p: Phase): void {

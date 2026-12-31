@@ -11,12 +11,14 @@ export interface GrapeAudio {
 
 export interface GrapeTimer {
   readonly running: boolean; mode: GrapeMode; prep: boolean; auto: boolean; underTable: boolean;
-  start(o?: { skipPrep?: boolean }): void; reset(): void; update(now: number): void;
+  start(o?: { skipPrep?: boolean; at?: number }): void; reset(): void; update(now: number): void;
 }
 
 export const INTERVAL: Record<GrapeMode, number> = { spain: 3000, fast: 1000 };
 export const PREP_COUNT = 4;
 export const PREP_GAP = 950;
+export const grapeRunDuration = (mode: GrapeMode, skipPrep = false): number =>
+  (skipPrep ? 0 : PREP_COUNT * PREP_GAP) + 12 * INTERVAL[mode];
 
 export function createGrapeTimer(
   bus: PartyEventBus,
@@ -53,8 +55,9 @@ export function createGrapeTimer(
     let index = 0;
     let prep = 0;
     let done = false;
-    if (at < startedAt) prep = Math.min(PREP_COUNT, Math.floor((at - prepFrom) / PREP_GAP) + 1);
-    else {
+    if (at < startedAt) {
+      prep = prepFrom ? Math.max(0, Math.min(PREP_COUNT, Math.floor((at - prepFrom) / PREP_GAP) + 1)) : 0;
+    } else {
       const raw = Math.floor((at - startedAt) / interval) + 1;
       done = raw > 12;
       index = Math.min(12, raw);
@@ -78,15 +81,16 @@ export function createGrapeTimer(
     set underTable(v) { prefs.underTable = v; },
     start(o) {
       if (running) audio.cancelBells();
-      const at = now();
+      const current = now();
+      const origin = o?.at ?? current;
       const withPrep = prefs.prep && !o?.skipPrep;
       interval = INTERVAL[prefs.mode];
-      prepFrom = withPrep ? at : 0;
-      startedAt = withPrep ? at + PREP_COUNT * PREP_GAP : at;
+      prepFrom = withPrep ? origin : 0;
+      startedAt = withPrep ? origin + PREP_COUNT * PREP_GAP : origin;
       running = true;
       scheduled = false;
       lastKey = '';
-      update(at);
+      update(current);
     },
     reset() {
       if (running) audio.cancelBells();

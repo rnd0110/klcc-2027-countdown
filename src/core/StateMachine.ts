@@ -102,13 +102,15 @@ export function createStateMachine(
 
   bus.on('tower:damage', (hit) => damage(hit));
   bus.on('tower:rebuild', () => { if (state.tower.status === 'collapsed') setStatus('rebuilding'); });
-  bus.on('countdown:rehearse', ({ targetTime }) => { resetTower(); retarget(targetTime, false); });
-  bus.on('countdown:reset', ({ targetTime }) => { resetTower(); retarget(targetTime, false); });
-  bus.on('countdown:celebrate', () => { retarget(now(), false); });
+  bus.on('countdown:rehearse', ({ targetTime }) => { resetTower(); retarget(targetTime, now() - targetTime > LATE_MS); });
+  bus.on('countdown:reset', ({ targetTime }) => { resetTower(); retarget(targetTime, now() - targetTime > LATE_MS); });
+  bus.on('countdown:celebrate', (p) => { const target = Math.min(p?.at ?? now(), now()); retarget(target, now() - target > LATE_MS); });
   bus.on('config:apply', (c) => {
     Object.assign(state, { title: c.title, headline: c.headline, ytVideoId: c.ytVideoId });
-    resetTower();
-    retarget(c.targetTime, true);
+    if (c.targetTime !== state.targetTime) {
+      resetTower();
+      retarget(c.targetTime, now() - c.targetTime > LATE_MS);
+    }
   });
   bus.on('yt:load', ({ videoId }) => { state.ytVideoId = videoId; });
 

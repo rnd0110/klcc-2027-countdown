@@ -22,6 +22,19 @@ export type LiveStatus = 'connecting' | 'online' | 'offline';
 
 export const DEFAULT_ROOM = 'klcc2027-main';
 export const MAX_IMAGE_URL = 1000;
+export const REHEARSE_LEAD_MS = 10_400;
+export type RetainedSlot = 'screens' | 'config' | 'show' | 'overdrive' | 'grapes';
+
+export function retainedSlot(cmd: LiveCommand): RetainedSlot | null {
+  if (cmd.type === 'screens' || cmd.type === 'config') return cmd.type;
+  if (cmd.type === 'show') {
+    if (cmd.action === 'rehearse10' || cmd.action === 'celebrate' || cmd.action === 'reset') return 'show';
+    if (cmd.action === 'overdriveOn' || cmd.action === 'overdriveOff') return 'overdrive';
+    if (cmd.action === 'grapes36' || cmd.action === 'grapes12' || cmd.action === 'grapesStop') return 'grapes';
+  }
+  return null;
+}
+
 const MAX_DANMAKU = 500;
 export const BEAT_MS = 20_000;
 const GONE_MS = 50_000;
@@ -30,8 +43,8 @@ const SIGNED_MAX_AGE_MS = 5 * 60_000;
 const SEEN_LIMIT = 200;
 /** The public relay silently discards messages that arrive in a burst, so they are spaced out, never refused. */
 const SEND_GAP_MS = 150;
-/** Public MQTT-over-WSS broker: browser-friendly (no Origin 403) with native retained state. */
-export const MQTT_BROKER_URL = 'wss://broker.emqx.io:8084/mqtt';
+/** Public MQTT-over-WSS broker: browser-friendly (no Origin 403) and reliably retains state across all slots. */
+export const MQTT_BROKER_URL = 'wss://broker.hivemq.com:8884/mqtt';
 
 export function resolveRoomId(search: string): string {
   const room = (new URLSearchParams(search).get('room') ?? '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32);
@@ -234,7 +247,11 @@ const defaultStorage = (): Storage | null => {
   try { return typeof window === 'undefined' ? null : window.localStorage; } catch { return null; }
 };
 
-export function createLiveSync(roomId: string, onCommand: (cmd: LiveCommand) => void, env: LiveSyncEnv = {}): LiveSyncChannel {
+export function createLiveSync(
+  roomId: string,
+  onCommand: (cmd: LiveCommand, meta: { retained: boolean }) => void,
+  env: LiveSyncEnv = {},
+): LiveSyncChannel {
   const BC = env.BroadcastChannel !== undefined ? env.BroadcastChannel : globalThis.BroadcastChannel;
   const WS = env.WebSocket !== undefined ? env.WebSocket : globalThis.WebSocket;
   const storage = env.storage !== undefined ? env.storage : defaultStorage();
@@ -244,8 +261,14 @@ export function createLiveSync(roomId: string, onCommand: (cmd: LiveCommand) => 
   const seen = new Set<string>();
   /** Kept apart, so a flood of danmaku cannot push a signed command out and let it be replayed. */
   const seenSigned = new Set<string>();
-  /** Newest timestamp applied per replayable type, so history never overwrites something newer. */
-  const applied = { screens: 0, config: 0 };
+  /** Newest timestamp applied per retained slot, so history never overwrites something newer. */
+  const applied: Record<RetainedSlot, number> = { screens: 0, config: 0, show: 0, overdrive: 0, grapes: 0 };
+  /** Newest verified wire envelope per retained slot, replayed when a newcomer asks for state. */
+  const latestWire: Partial<Record<RetainedSlot, { ts: number; wire: string }>> = {};
+  const cacheWire = (cmd: LiveCommand, wire: string) => {
+    const slot = retainedSlot(cmd);
+    if (slot && cmd.ts >= (latestWire[slot]?.ts ?? 0)) latestWire[slot] = { ts: cmd.ts, wire };
+  };
   const statusFns = new Set<(s: LiveStatus) => void>();
   let status: LiveStatus = WS ? 'connecting' : 'offline';
   let closed = false;
@@ -267,13 +290,15 @@ export function createLiveSync(roomId: string, onCommand: (cmd: LiveCommand) => 
   };
   const deliver = (cmd: LiveCommand | null, wire: string, history = false) => {
     if (closed || !cmd || seenIn(cmd).has(cmd.id)) return;
-    if (cmd.type === 'screens' || cmd.type === 'config') {
-      if (history && cmd.ts <= applied[cmd.type]) return;
-      applied[cmd.type] = cmd.ts;
+    const slot = retainedSlot(cmd);
+    if (slot) {
+      if (history && cmd.ts <= applied[slot]) return;
+      if (cmd.ts > applied[slot]) applied[slot] = cmd.ts;
     }
     remember(cmd);
+    cacheWire(cmd, wire);
     snapshot(cmd, wire);
-    try { onCommand(cmd); } catch (err) { console.error('[liveSync]', err); }
+    try { onCommand(cmd, { retained: history }); } catch (err) { console.error('[liveSync]', err); }
   };
 
   /** Signature checks are asynchronous; the chain keeps signed commands in arrival order. */
@@ -288,7 +313,7 @@ export function createLiveSync(roomId: string, onCommand: (cmd: LiveCommand) => 
       checking = checking.then(async () => {
         if (!(await env.verify!(`${roomId}\n${p}`, sig))) return;
         const cmd = parseCommand(p);
-        const retained = cmd?.type === 'screens' || cmd?.type === 'config';
+        const retained = !!cmd && retainedSlot(cmd) !== null;
         if (cmd && !retained && Math.abs(Date.now() - cmd.ts) > SIGNED_MAX_AGE_MS) return;
         deliver(cmd, wire, history);
       });
@@ -370,8 +395,59 @@ export function createLiveSync(roomId: string, onCommand: (cmd: LiveCommand) => 
   let socket: WebSocket | null = null;
   let ready = false;
   let pingTimer: ReturnType<typeof setInterval> | null = null;
+  let pongTimer: ReturnType<typeof setTimeout> | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let askTimer: ReturnType<typeof setTimeout> | null = null;
+  let snapReplyTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastSnapAt = 0;
   const pending: { topic: string; payload: string; retain: boolean; resolve: (ok: boolean) => void }[] = [];
+
+  const clearSyncTimers = () => {
+    if (askTimer) { clearTimeout(askTimer); askTimer = null; }
+    if (snapReplyTimer) { clearTimeout(snapReplyTimer); snapReplyTimer = null; }
+  };
+  const onSyncAsk = (payload: string) => {
+    let m: { c?: unknown; ask?: unknown };
+    try { m = JSON.parse(payload); } catch { return; }
+    if (!m || m.ask !== true || m.c === me) return;
+    if (!Object.keys(latestWire).length || snapReplyTimer || Date.now() - lastSnapAt < 1500) return;
+    const delay = env.sign ? 50 + Math.random() * 100 : 500 + Math.random() * 1000;
+    snapReplyTimer = setTimeout(() => {
+      snapReplyTimer = null;
+      if (!socket || !ready || socket.readyState !== 1) return;
+      lastSnapAt = Date.now();
+      const snap = Object.values(latestWire).map((x) => x.wire);
+      try { socket.send(mqttPublishPacket(`${topicBase}/state`, JSON.stringify({ c: me, snap }), false)); } catch { /* dropping */ }
+    }, delay);
+  };
+  const onStateSnap = (payload: string) => {
+    let m: { c?: unknown; snap?: unknown };
+    try { m = JSON.parse(payload); } catch { return; }
+    if (!m || m.c === me || !Array.isArray(m.snap)) return;
+    const wires = m.snap.filter((w): w is string => typeof w === 'string').slice(0, 8);
+    const ours = Object.values(latestWire);
+    if (ours.length && ours.every((entry) => wires.includes(entry.wire))) {
+      lastSnapAt = Date.now();
+      if (snapReplyTimer) { clearTimeout(snapReplyTimer); snapReplyTimer = null; }
+    }
+    for (const w of wires) receive(w, true);
+  };
+
+  const clearPong = () => {
+    if (pongTimer) { clearTimeout(pongTimer); pongTimer = null; }
+  };
+  const sendPing = (ws: WebSocket) => {
+    if (socket !== ws || !ready || ws.readyState !== 1) return;
+    try { ws.send(MQTT_PINGREQ); } catch { return; }
+    if (!pongTimer) {
+      pongTimer = setTimeout(() => {
+        pongTimer = null;
+        if (socket === ws) {
+          try { ws.close(); } catch { /* ignore */ }
+        }
+      }, 6000);
+    }
+  };
 
   let nextSlot = 0;
   const myTurn = (): Promise<void> | null => {
@@ -382,9 +458,8 @@ export function createLiveSync(roomId: string, onCommand: (cmd: LiveCommand) => 
   };
 
   const topicFor = (cmd: LiveCommand) => {
-    if (cmd.type === 'screens') return { topic: `${topicBase}/screens`, retain: true };
-    if (cmd.type === 'config') return { topic: `${topicBase}/config`, retain: true };
-    return { topic: `${topicBase}/events`, retain: false };
+    const slot = retainedSlot(cmd);
+    return slot ? { topic: `${topicBase}/${slot}`, retain: true } : { topic: `${topicBase}/events`, retain: false };
   };
 
   const flushPending = () => {
@@ -427,6 +502,7 @@ export function createLiveSync(roomId: string, onCommand: (cmd: LiveCommand) => 
         split.packets.forEach(handlePacket);
       };
       const handlePacket = (bytes: Uint8Array) => {
+        clearPong();
         const type = bytes[0]! >> 4;
         if (type === 2) {
           // CONNACK
@@ -436,24 +512,31 @@ export function createLiveSync(roomId: string, onCommand: (cmd: LiveCommand) => 
             setStatus('online');
             flushPending();
             startPresence();
-            if (pingTimer) clearInterval(pingTimer);
-            pingTimer = setInterval(() => {
+            if (askTimer) clearTimeout(askTimer);
+            askTimer = setTimeout(() => {
+              askTimer = null;
               if (socket === ws && ready && ws.readyState === 1) {
-                try { ws.send(MQTT_PINGREQ); } catch { /* ignore */ }
+                try { ws.send(mqttPublishPacket(`${topicBase}/sync`, JSON.stringify({ c: me, ask: true }), false)); } catch { /* dropping */ }
               }
-            }, 25000);
+            }, 250);
+            if (pingTimer) clearInterval(pingTimer);
+            pingTimer = setInterval(() => sendPing(ws), 25000);
           } else {
             ws.close();
           }
         } else if (type === 3) {
           const pub = decodeMqttPublish(bytes);
           if (pub?.topic === `${topicBase}/presence`) heard(pub.payload);
+          else if (pub?.topic === `${topicBase}/sync`) onSyncAsk(pub.payload);
+          else if (pub?.topic === `${topicBase}/state`) onStateSnap(pub.payload);
           else if (pub) receive(pub.payload, pub.retain);
         }
       };
       const onDrop = () => {
         if (socket !== ws) return;
         ready = false;
+        clearPong();
+        clearSyncTimers();
         if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
         failPending();
         stopPresence();
@@ -469,7 +552,20 @@ export function createLiveSync(roomId: string, onCommand: (cmd: LiveCommand) => 
     }
   };
 
-  if (WS) connect();
+  const onVisible = () => {
+    if (closed || globalThis.document?.visibilityState !== 'visible') return;
+    if (!socket || socket.readyState > 1) {
+      if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+      connect();
+    } else if (ready && socket.readyState === 1) {
+      sendPing(socket);
+    }
+  };
+
+  if (WS) {
+    globalThis.document?.addEventListener?.('visibilitychange', onVisible);
+    connect();
+  }
 
   queueMicrotask(() => {
     try { receive(storage?.getItem(snapshotKey), true); } catch { /* blocked storage */ }
@@ -487,7 +583,9 @@ export function createLiveSync(roomId: string, onCommand: (cmd: LiveCommand) => 
         if (closed) return false;
       }
       remember(cmd);
-      if (cmd.type === 'screens' || cmd.type === 'config') applied[cmd.type] = cmd.ts;
+      const slot = retainedSlot(cmd);
+      if (slot && cmd.ts > applied[slot]) applied[slot] = cmd.ts;
+      cacheWire(cmd, wire);
       snapshot(cmd, wire);
       try { channel?.postMessage(wire); } catch { /* closed */ }
       if (!WS) return false;
@@ -527,10 +625,13 @@ export function createLiveSync(roomId: string, onCommand: (cmd: LiveCommand) => 
       leave();
       globalThis.removeEventListener?.('pagehide', leave);
       globalThis.removeEventListener?.('pageshow', back);
+      globalThis.document?.removeEventListener?.('visibilitychange', onVisible);
       stopPresence();
       onlineFns.clear();
       closed = true;
       ready = false;
+      clearPong();
+      clearSyncTimers();
       if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
       if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
       failPending();

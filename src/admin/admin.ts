@@ -117,6 +117,70 @@ let sync: LiveSyncChannel;
 let sign: Sign;
 const verify = createVerifier(ADMIN_PUBLIC_KEY);
 
+const SHOW_GROUP = ['rehearse10', 'celebrate', 'reset'] as const;
+const OVERDRIVE_GROUP = ['overdriveOn', 'overdriveOff'] as const;
+const GRAPES_GROUP = ['grapes36', 'grapes12', 'grapesStop'] as const;
+let showTs = 0;
+let overdriveTs = 0;
+let grapesTs = 0;
+let activeShow: string | null = null;
+let activeOverdrive: string | null = null;
+let activeGrapes: string | null = null;
+
+function paintActionHighlights(): void {
+  document.querySelectorAll<HTMLButtonElement>('[data-action]').forEach((b) => {
+    const a = b.dataset.action!;
+    if ((SHOW_GROUP as readonly string[]).includes(a)) b.setAttribute('aria-pressed', String(a === activeShow));
+    else if ((OVERDRIVE_GROUP as readonly string[]).includes(a)) b.setAttribute('aria-pressed', String(a === activeOverdrive));
+    else if ((GRAPES_GROUP as readonly string[]).includes(a)) b.setAttribute('aria-pressed', String(a === activeGrapes));
+  });
+}
+
+function resetActionHighlights(): void {
+  showTs = 0;
+  overdriveTs = 0;
+  grapesTs = 0;
+  activeShow = null;
+  activeOverdrive = null;
+  activeGrapes = null;
+  paintActionHighlights();
+}
+
+function applyActionHighlight(cmd: LiveCommand): void {
+  if (cmd.type === 'config' && cmd.targetTime !== undefined) {
+    if (cmd.ts >= showTs) {
+      showTs = cmd.ts;
+      activeShow = null;
+      paintActionHighlights();
+    }
+    return;
+  }
+  if (cmd.type !== 'show') return;
+  const a = cmd.action;
+  if ((SHOW_GROUP as readonly string[]).includes(a)) {
+    if (cmd.ts >= showTs) {
+      showTs = cmd.ts;
+      activeShow = a;
+    }
+    if ((a === 'reset' || a === 'rehearse10') && cmd.ts >= overdriveTs && activeOverdrive === 'overdriveOn') {
+      activeOverdrive = null;
+    }
+    paintActionHighlights();
+  } else if ((OVERDRIVE_GROUP as readonly string[]).includes(a)) {
+    if (cmd.ts >= overdriveTs) {
+      overdriveTs = cmd.ts;
+      activeOverdrive = a;
+      paintActionHighlights();
+    }
+  } else if ((GRAPES_GROUP as readonly string[]).includes(a)) {
+    if (cmd.ts >= grapesTs) {
+      grapesTs = cmd.ts;
+      activeGrapes = a;
+      paintActionHighlights();
+    }
+  }
+}
+
 const toLocalInput = (ms: number) => new Date(ms - new Date(ms).getTimezoneOffset() * 60_000).toISOString().slice(0, 19);
 
 /** Reflects what another console (or this one, earlier) has pushed. */
@@ -128,11 +192,16 @@ function onRemote(cmd: LiveCommand): void {
     if (cmd.title) $<HTMLInputElement>('title').value = cmd.title;
     if (cmd.headline) $<HTMLInputElement>('headline').value = cmd.headline;
     if (cmd.targetTime) $<HTMLInputElement>('target').value = toLocalInput(cmd.targetTime);
+    applyActionHighlight(cmd);
+  } else if (cmd.type === 'show') {
+    applyActionHighlight(cmd);
   }
 }
 
 async function send(body: LiveCommandBody, done: string): Promise<void> {
-  const ok = await sync.publish(createCommand(body));
+  const cmd = createCommand(body);
+  applyActionHighlight(cmd);
+  const ok = await sync.publish(cmd);
   if (ok) return toast(`✓ ${done}`);
   // being able to listen does not mean the relay accepts what we send, so stop claiming it
   $('status').dataset.status = 'offline';
@@ -154,6 +223,7 @@ const grapesLink = () => {
 
 function connect(roomId: string): void {
   sync?.close();
+  resetActionHighlights();
   sync = createLiveSync(roomId, onRemote, { sign, verify, presence: 'watch' });
   sync.onOnline((n) => { $('online').textContent = n === null ? '' : `觀眾 ${S.online(n)}`; });
   sync.onStatus((s) => {

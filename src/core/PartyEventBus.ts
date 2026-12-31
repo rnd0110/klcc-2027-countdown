@@ -17,7 +17,7 @@ export interface SharedEvents {
   'danmaku:send': { text: string; author?: string };
   'config:apply': PartyConfig;
   'countdown:rehearse': { targetTime: number };
-  'countdown:celebrate': Record<string, never>;
+  'countdown:celebrate': { at?: number };
   'countdown:reset': { targetTime: number };
   'yt:load': { videoId: string };
 }

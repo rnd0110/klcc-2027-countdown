@@ -20,7 +20,8 @@ import { DEFAULT_BPM, dropOffset, festivalRhythm, PRESET_BPM, type Bands } from 
 import { createGrapeTimer } from './features/GrapeTimer';
 import { YouTubeStage } from './features/YouTubeStage';
 import { MultiStageScreens } from './features/MultiStageScreens';
-import { createCommand, createLiveSync, resolveRoomId, type LiveCommand } from './core/liveSync';
+import { createCommand, createLiveSync, resolveRoomId } from './core/liveSync';
+import { createStageCommandHandler } from './core/liveRoomState';
 import { createVerifier } from './core/adminAuth';
 import { ADMIN_PUBLIC_KEY } from './core/adminKey';
 import { Danmaku } from './features/Danmaku';
@@ -244,8 +245,9 @@ bus.on('yt:load', ({ videoId }) => {
 bus.on('config:apply', (c) => {
   Object.assign(prefs, c);
   persist();
+  const videoChanged = c.ytVideoId !== yt.videoId;
   yt.videoId = c.ytVideoId;
-  if (yt.mode !== 'closed') yt.load(c.ytVideoId);
+  if (yt.mode !== 'closed' && videoChanged) yt.load(c.ytVideoId);
   world?.stage.setBannerText(S.banner);
 });
 
@@ -324,7 +326,7 @@ bus.on('phase:changed', ({ from, to, late }) => {
     } else {
       director.cancel();
       sm.setOverdrive(false);
-      if (grapes.auto && !grapes.running) grapes.start({ skipPrep: true });
+      if (grapes.auto && !grapes.running) grapes.start({ skipPrep: true, at: sm.state.targetTime });
       world?.camera.moveTo('celebrating', 1.6);
       director.start(hashSeed(sm.state.targetTime));
     }
@@ -406,41 +408,40 @@ world?.stage.setBannerText(S.banner);
 sm.start();
 
 // ───────── live cross-device director sync (admin.html -> all viewers) ─────────
-function onLiveCommand(cmd: LiveCommand): void {
-  if (cmd.type === 'screens') {
-    screens.applyState(cmd.state);
-    return;
-  }
-  if (cmd.type === 'danmaku') {
+const onLiveCommand = createStageCommandHandler({
+  applyScreens: (state) => screens.applyState(state),
+  applyDanmaku: (text, pinned) => {
+    const clean = text.slice(0, 240);
     // the last ten seconds stay clear; otherwise a friend's line is never crowded out by ambient ones
     // pinned lines carry the host's signature, so the host may post any picture
-    if (cmd.pinned) danmaku.add(cmd.text.slice(0, 240), true, false, true);
-    else if (!danmaku.paused) danmaku.add(cmd.text.slice(0, 240), false, true);
-    danmakuMagic(cmd.text.slice(0, 240), randomSeed(), true);
-    return;
-  }
-  if (cmd.type === 'config') {
+    if (pinned) danmaku.add(clean, true, false, true);
+    else if (!danmaku.paused) danmaku.add(clean, false, true);
+    danmakuMagic(clean, randomSeed(), true);
+  },
+  applyConfig: (patch) => {
     bus.dispatch('config:apply', {
-      title: cmd.title ?? sm.state.title,
-      headline: cmd.headline ?? sm.state.headline,
-      targetTime: cmd.targetTime ?? sm.state.targetTime,
+      title: patch.title ?? sm.state.title,
+      headline: patch.headline ?? sm.state.headline,
+      targetTime: patch.targetTime ?? sm.state.targetTime,
       ytVideoId: yt.videoId,
     });
-    return;
-  }
-  switch (cmd.action) {
-    case 'rehearse10': rehearse(10); break;
-    case 'celebrate': bus.dispatch('countdown:celebrate', {}); break;
-    case 'reset': bus.dispatch('countdown:reset', { targetTime: defaultTarget() }); break;
-    case 'salvo': bus.dispatch('fx:salvo', { count: 7, mega: false }); break;
-    case 'landmarks': allLandmarks(randomSeed()); break;
-    case 'sparks': bus.dispatch('tower:ignite', {}); break;
-    case 'bombKlcc': bus.dispatch('tower:barrage', {}); break;
-    case 'rebuildKlcc': bus.dispatch('tower:rebuild', {}); break;
-    case 'overdriveOn': sm.setOverdrive(true); break;
-    case 'overdriveOff': sm.setOverdrive(false); break;
-  }
-}
+  },
+  rehearse: (targetTime) => bus.dispatch('countdown:rehearse', { targetTime }),
+  celebrate: (at) => bus.dispatch('countdown:celebrate', { at }),
+  reset: (targetTime) => bus.dispatch('countdown:reset', { targetTime }),
+  setOverdrive: (on) => sm.setOverdrive(on),
+  triggerFx: (action) => {
+    switch (action) {
+      case 'salvo': bus.dispatch('fx:salvo', { count: 7, mega: false }); break;
+      case 'landmarks': allLandmarks(randomSeed()); break;
+      case 'sparks': bus.dispatch('tower:ignite', {}); break;
+      case 'bombKlcc': bus.dispatch('tower:barrage', {}); break;
+      case 'rebuildKlcc': bus.dispatch('tower:rebuild', {}); break;
+    }
+  },
+  defaultTarget,
+  getState: () => ({ phase: sm.state.phase, targetTime: sm.state.targetTime, towerStatus: sm.state.tower.status }),
+});
 const live = createLiveSync(resolveRoomId(location.search), onLiveCommand, {
   verify: createVerifier(ADMIN_PUBLIC_KEY), presence: 'viewer',
 });

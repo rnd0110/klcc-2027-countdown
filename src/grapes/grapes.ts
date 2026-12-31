@@ -8,7 +8,8 @@ import './grapes.css';
 import { AudioEngine } from '../audio/AudioEngine';
 import { createVerifier } from '../core/adminAuth';
 import { ADMIN_PUBLIC_KEY } from '../core/adminKey';
-import { createLiveSync, resolveRoomId, type LiveCommand } from '../core/liveSync';
+import { createLiveSync, resolveRoomId } from '../core/liveSync';
+import { createGrapeCommandHandler } from '../core/liveRoomState';
 import { createEventBus, type LocalEvents } from '../core/PartyEventBus';
 import { defaultPrefs, defaultTarget } from '../core/prefs';
 import { createGrapeTimer } from '../features/GrapeTimer';
@@ -83,25 +84,28 @@ function rearm(next = target): void {
   step();
 }
 
-function begin(mode: 'spain' | 'fast'): void {
+function begin(mode: 'spain' | 'fast', origin?: number, opts?: { skipPrep?: boolean }): void {
   armed = false;
   finished = false;
   timer.mode = mode;
-  timer.start();
+  timer.start({ ...opts, at: origin });
 }
 
-function onCommand(cmd: LiveCommand): void {
-  if (cmd.type === 'config') {
-    if (cmd.targetTime && cmd.targetTime !== target) rearm(cmd.targetTime);
-    return;
-  }
-  if (cmd.type !== 'show') return;
-  if (cmd.action === 'grapes36' || cmd.action === 'celebrate') begin('spain');
-  else if (cmd.action === 'grapes12') begin('fast');
-  else if (cmd.action === 'rehearse10') rearm(Date.now() + 10_000);
-  else if (cmd.action === 'grapesStop') { rearm(); armed = false; }
-  else if (cmd.action === 'reset') rearm(defaultTarget());
+function stop(): void {
+  timer.reset();
+  finished = false;
+  armed = target === defaultTarget() ? Date.now() < target : false;
+  step();
 }
+
+const onCommand = createGrapeCommandHandler({
+  now: () => Date.now(),
+  defaultTarget,
+  getTarget: () => target,
+  rearm,
+  begin,
+  stop,
+});
 
 // phones only allow sound after a tap; the same tap keeps the screen awake
 const unlock = () => {
